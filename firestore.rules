@@ -95,6 +95,11 @@ service cloud.firestore {
         && (val == '' || val.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$'));
     }
 
+    function isValidOptionalUrl(val) {
+      return val is string
+        && (val == '' || (val.size() <= 400 && val.matches('^https?://.*')));
+    }
+
     // 3. Entity Validation Blueprints
     function isValidConfigPayloadMap(data) {
       return data is map
@@ -118,7 +123,10 @@ service cloud.firestore {
           'layout'
         ])
         && data.meta is map
-        && (!('calculatorLinkUrl' in data.meta) || data.meta.calculatorLinkUrl == '' || (data.meta.calculatorLinkUrl is string && data.meta.calculatorLinkUrl.size() <= 400 && data.meta.calculatorLinkUrl.matches('^https?://.*')))
+        && (!('calculatorLinkUrl' in data.meta) || isValidOptionalUrl(data.meta.calculatorLinkUrl))
+        && (!('engPortalUrl' in data.meta) || isValidOptionalUrl(data.meta.engPortalUrl))
+        && (!('engPortalStyle' in data.meta) || data.meta.engPortalStyle in ['maroon_gold', 'cream_bordered', 'compact_bar'])
+        && (!('showEngPortalLink' in data.meta) || data.meta.showEngPortalLink is bool)
         && (!('contactEmail' in data.meta) || isValidContactEmailValue(data.meta.contactEmail))
         && (!('foreignGeoPoints' in data) || data.foreignGeoPoints == null || data.foreignGeoPoints is number)
         && data.foreignIncompleteMessage is string
@@ -164,7 +172,10 @@ service cloud.firestore {
           'updatedAt'
         ])
         && data.meta is map
-        && (!('calculatorLinkUrl' in data.meta) || data.meta.calculatorLinkUrl == '' || (data.meta.calculatorLinkUrl is string && data.meta.calculatorLinkUrl.size() <= 400 && data.meta.calculatorLinkUrl.matches('^https?://.*')))
+        && (!('calculatorLinkUrl' in data.meta) || isValidOptionalUrl(data.meta.calculatorLinkUrl))
+        && (!('engPortalUrl' in data.meta) || isValidOptionalUrl(data.meta.engPortalUrl))
+        && (!('engPortalStyle' in data.meta) || data.meta.engPortalStyle in ['maroon_gold', 'cream_bordered', 'compact_bar'])
+        && (!('showEngPortalLink' in data.meta) || data.meta.showEngPortalLink is bool)
         && (!('contactEmail' in data.meta) || isValidContactEmailValue(data.meta.contactEmail))
         && (!('foreignGeoPoints' in data) || data.foreignGeoPoints == null || data.foreignGeoPoints is number)
         && data.foreignIncompleteMessage is string
@@ -186,6 +197,31 @@ service cloud.firestore {
         && isValidId(data.updatedByUid)
         && data.updatedByUid == request.auth.uid
         && data.updatedAt == request.time;
+    }
+
+    function isValidCertifiedBaseline(data) {
+      return data is map
+        && data.keys().hasAll([
+          'baselineId',
+          'approvedByUid',
+          'note',
+          'configData',
+          'approvedAt'
+        ])
+        && data.keys().hasOnly([
+          'baselineId',
+          'approvedByUid',
+          'note',
+          'configData',
+          'approvedAt'
+        ])
+        && data.baselineId == 'main'
+        && isValidId(data.approvedByUid)
+        && data.approvedByUid == request.auth.uid
+        && data.note is string
+        && data.note.size() <= 300
+        && isValidConfigPayloadMap(data.configData)
+        && data.approvedAt == request.time;
     }
 
     function isValidAnalyticsEvent(data) {
@@ -310,101 +346,6 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
-    function isValidAuditLog(data, docId) {
-      return data.keys().hasAll([
-          'logId',
-          'actorUid',
-          'actorUsername',
-          'actionType',
-          'section',
-          'summary',
-          'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'logId',
-          'actorUid',
-          'actorUsername',
-          'actionType',
-          'section',
-          'summary',
-          'snapshotId',
-          'createdAt'
-        ])
-        && isValidId(data.logId)
-        && data.logId == docId
-        && isValidId(data.actorUid)
-        && data.actorUid == request.auth.uid
-        && data.actorUsername is string
-        && data.actorUsername.size() >= 3
-        && data.actorUsername.size() <= 64
-        && data.actionType in [
-          'config_update',
-          'config_restore_snapshot',
-          'config_reset_defaults',
-          'staff_create',
-          'staff_edit',
-          'staff_role_update',
-          'staff_revoke',
-          'password_change',
-          'analytics_clear'
-        ]
-        && data.section is string
-        && data.section.size() >= 1
-        && data.section.size() <= 120
-        && data.summary is string
-        && data.summary.size() >= 1
-        && data.summary.size() <= 600
-        && (!('snapshotId' in data) || isValidId(data.snapshotId))
-        && data.createdAt == request.time;
-    }
-
-    function isValidAdminAccessLog(data, docId) {
-      return data.keys().hasAll([
-          'logId',
-          'actorUid',
-          'actorUsername',
-          'actorRole',
-          'deviceCategory',
-          'deviceLabel',
-          'browserName',
-          'screenResolution',
-          'timezone',
-          'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'logId',
-          'actorUid',
-          'actorUsername',
-          'actorRole',
-          'deviceCategory',
-          'deviceLabel',
-          'browserName',
-          'screenResolution',
-          'timezone',
-          'createdAt'
-        ])
-        && isValidId(data.logId)
-        && data.logId == docId
-        && isValidId(data.actorUid)
-        && data.actorUid == request.auth.uid
-        && data.actorUsername is string
-        && data.actorUsername.size() >= 3
-        && data.actorUsername.size() <= 64
-        && data.actorRole in ['admin', 'super_admin']
-        && data.deviceCategory in ['mobile', 'tablet', 'desktop']
-        && data.deviceLabel is string
-        && data.deviceLabel.size() >= 1
-        && data.deviceLabel.size() <= 120
-        && data.browserName is string
-        && data.browserName.size() >= 1
-        && data.browserName.size() <= 80
-        && data.screenResolution is string
-        && data.screenResolution.size() <= 40
-        && data.timezone is string
-        && data.timezone.size() <= 80
-        && data.createdAt == request.time;
-    }
-
     function isValidStaffLoginAlias(data, usernameKey) {
       return data is map
         && data.keys().hasAll(['username', 'authEmail', 'uid', 'updatedAt'])
@@ -418,22 +359,6 @@ service cloud.firestore {
         && data.updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/admins/$(data.uid))
         && getAfter(/databases/$(database)/documents/admins/$(data.uid)).data.username == usernameKey;
-    }
-
-    function isValidRootAuditLog(data, docId) {
-      return data.keys().hasAll(['logId', 'actorUid', 'section', 'summary', 'createdAt'])
-        && data.keys().hasOnly(['logId', 'actorUid', 'section', 'summary', 'createdAt'])
-        && isValidId(data.logId)
-        && data.logId == docId
-        && isValidId(data.actorUid)
-        && data.actorUid == request.auth.uid
-        && data.section is string
-        && data.section.size() >= 1
-        && data.section.size() <= 120
-        && data.summary is string
-        && data.summary.size() >= 1
-        && data.summary.size() <= 600
-        && data.createdAt == request.time;
     }
 
     function isValidConfigSnapshot(data, docId) {
@@ -591,10 +516,7 @@ service cloud.firestore {
     }
 
     match /root_audit_logs/{logId} {
-      allow get: if isRootAdmin() && isValidId(logId);
-      allow list: if isRootAdmin();
-      allow create: if isRootAdmin() && isValidId(logId) && isValidRootAuditLog(incoming(), logId);
-      allow update, delete: if false;
+      allow read, write: if false;
     }
 
     match /analytics_snapshots/{snapshotId} {
@@ -669,6 +591,16 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /certified_baselines/{docId} {
+      allow get: if isRootAdmin() && isValidId(docId) && docId == 'main';
+      allow list: if false;
+      allow create, update: if isRootAdmin()
+        && isValidId(docId)
+        && docId == 'main'
+        && isValidCertifiedBaseline(incoming());
+      allow delete: if false;
+    }
+
     match /analytics_events/{eventId} {
       allow get: if isAdmin() && isValidId(eventId);
       allow list: if isAdmin();
@@ -683,8 +615,8 @@ service cloud.firestore {
     }
 
     match /admins/{uid} {
-      allow get: if isValidId(uid) && (isSuperAdmin() || (isAuthenticatedStaffAccount() && request.auth.uid == uid));
-      allow list: if isSuperAdmin();
+      allow get: if isValidId(uid) && (isRootAdmin() || (isAuthenticatedStaffAccount() && request.auth.uid == uid));
+      allow list: if isRootAdmin();
       allow create: if isAuthenticatedStaffAccount()
         && isValidId(uid)
         && isValidAdminUser(incoming())
@@ -693,7 +625,7 @@ service cloud.firestore {
         && incoming().get('passwordWiped', false) == false
         && incoming().get('mustChangePassword', false) == false
         && (
-          isSuperAdmin()
+          isRootAdmin()
           || (
             uid == request.auth.uid
             && incoming().role == 'super_admin'
@@ -719,10 +651,6 @@ service cloud.firestore {
             ])
           )
           || (
-            isSuperAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
-          )
-          || (
             isAuthenticatedStaffAccount()
             && request.auth.uid == uid
             && isEmergencySessionValid()
@@ -732,29 +660,24 @@ service cloud.firestore {
             && incoming().mustChangePassword == false
           )
         );
-      allow delete: if isSuperAdmin() && isValidId(uid) && uid != request.auth.uid;
+      allow delete: if isRootAdmin() && isValidId(uid) && uid != request.auth.uid;
     }
 
     match /admin_audit_logs/{logId} {
-      allow get: if isSuperAdmin() && isValidId(logId);
-      allow list: if isSuperAdmin();
-      allow create: if isSuperAdmin() && isValidId(logId) && isValidAuditLog(incoming(), logId);
-      allow update, delete: if false;
+      allow read, write: if false;
     }
 
     match /admin_access_logs/{logId} {
-      allow get: if isSuperAdmin() && isValidId(logId);
-      allow list: if isSuperAdmin();
-      allow create: if isAuthenticatedStaffAccount() && isValidId(logId) && isValidAdminAccessLog(incoming(), logId);
-      allow update: if false;
-      allow delete: if isSuperAdmin() && isValidId(logId);
+      allow read, write: if false;
     }
 
     match /staff_login_aliases/{username} {
       allow get: if isValidUsernameKey(username);
       allow list: if false;
-      allow create, update: if isSuperAdmin() && isValidUsernameKey(username) && isValidStaffLoginAlias(incoming(), username);
-      allow delete: if isSuperAdmin() && isValidUsernameKey(username);
+      allow create, update: if isRootAdmin()
+        && isValidUsernameKey(username)
+        && isValidStaffLoginAlias(incoming(), username);
+      allow delete: if isRootAdmin() && isValidUsernameKey(username);
     }
 
     match /config_snapshots/{snapshotId} {

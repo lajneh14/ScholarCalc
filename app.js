@@ -28,6 +28,7 @@
   var socialLinksGridEl = document.getElementById('social-links-grid');
   var eligibilitySectionEl = document.getElementById('eligibility-section-wrap');
   var eligibilityHeadingEl = document.getElementById('eligibility-heading');
+  var engPortalSectionEl = document.getElementById('eng-portal-section');
   var contactSectionEl = document.getElementById('contact-section');
   var contactHeadingEl = document.getElementById('contact-heading');
   var contactSubtitleEl = document.getElementById('contact-subtitle');
@@ -227,6 +228,7 @@
       eligibilityList.appendChild(li);
     });
 
+    renderEngPortalSection();
     renderContactSection();
     renderSocialLinksSection();
     applySiteLayout();
@@ -422,6 +424,104 @@
     return true;
   }
 
+  function renderEngPortalSection() {
+    if (!engPortalSectionEl) return false;
+    while (engPortalSectionEl.firstChild) {
+      engPortalSectionEl.removeChild(engPortalSectionEl.firstChild);
+    }
+
+    var isVisible = !(DATA.meta && DATA.meta.showEngPortalLink === false);
+    var safeUrl = sanitizeExternalUrl(
+      (DATA.meta && DATA.meta.engPortalUrl) || 'https://ourlink-lajneh2.vercel.app/'
+    );
+    var titleText = String(
+      (DATA.meta && DATA.meta.engPortalTitle) || 'البوابة الرقمية للجنة كلية الهندسة'
+    ).trim();
+    var subText = String(
+      (DATA.meta && typeof DATA.meta.engPortalSubtitle === 'string'
+        ? DATA.meta.engPortalSubtitle
+        : 'الوصول السريع إلى كافة خدمات وروابط لجنة كلية الهندسة الرقمية') || ''
+    ).trim();
+    var styleKey =
+      DATA.meta &&
+      (DATA.meta.engPortalStyle === 'cream_bordered' || DATA.meta.engPortalStyle === 'compact_bar')
+        ? DATA.meta.engPortalStyle
+        : 'maroon_gold';
+
+    if (!isVisible || !safeUrl || !titleText) {
+      engPortalSectionEl.dataset.hasPortal = 'false';
+      engPortalSectionEl.classList.add('is-hidden');
+      return false;
+    }
+
+    var card = document.createElement('a');
+    card.className = 'eng-portal-card eng-portal-card--' + styleKey;
+    card.href = safeUrl;
+    card.target = '_blank';
+    card.rel = 'noopener noreferrer';
+
+    var mainWrap = document.createElement('div');
+    mainWrap.className = 'eng-portal-main';
+
+    var logoBox = document.createElement('div');
+    logoBox.className = 'eng-portal-logo-box';
+    var logoImg = document.createElement('img');
+    logoImg.src = '/assets/aistudio/1795908643005_0afe5ae3.png';
+    logoImg.alt = titleText;
+    logoImg.loading = 'lazy';
+    logoImg.addEventListener('error', function () {
+      logoBox.classList.add('is-hidden');
+    });
+    logoBox.appendChild(logoImg);
+
+    var textWrap = document.createElement('div');
+    textWrap.className = 'eng-portal-text';
+
+    var titleEl = document.createElement('h2');
+    titleEl.id = 'eng-portal-title';
+    titleEl.className = 'eng-portal-title';
+    titleEl.textContent = titleText;
+    textWrap.appendChild(titleEl);
+
+    if (subText && styleKey !== 'compact_bar') {
+      var subEl = document.createElement('p');
+      subEl.className = 'eng-portal-sub';
+      subEl.textContent = subText;
+      textWrap.appendChild(subEl);
+    }
+
+    mainWrap.appendChild(logoBox);
+    mainWrap.appendChild(textWrap);
+
+    var actionWrap = document.createElement('div');
+    actionWrap.className = 'eng-portal-action';
+    var actionLabel = document.createElement('span');
+    actionLabel.className = 'eng-portal-action-label';
+    actionLabel.textContent = 'دخول';
+    actionWrap.appendChild(actionLabel);
+
+    var arrowSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    arrowSvg.setAttribute('class', 'eng-portal-arrow');
+    arrowSvg.setAttribute('viewBox', '0 0 24 24');
+    arrowSvg.setAttribute('fill', 'none');
+    arrowSvg.setAttribute('stroke', 'currentColor');
+    arrowSvg.setAttribute('stroke-width', '2.2');
+    arrowSvg.setAttribute('stroke-linecap', 'round');
+    arrowSvg.setAttribute('stroke-linejoin', 'round');
+    arrowSvg.setAttribute('aria-hidden', 'true');
+    var ap = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    ap.setAttribute('points', '15 18 9 12 15 6');
+    arrowSvg.appendChild(ap);
+    actionWrap.appendChild(arrowSvg);
+
+    card.appendChild(mainWrap);
+    card.appendChild(actionWrap);
+    engPortalSectionEl.appendChild(card);
+    engPortalSectionEl.dataset.hasPortal = 'true';
+    engPortalSectionEl.classList.remove('is-hidden');
+    return true;
+  }
+
   function renderSocialLinksSection() {
     if (!socialLinksSectionEl || !socialLinksGridEl) return;
     var hasFeatured = renderFeaturedCalculatorLink();
@@ -550,14 +650,15 @@
       disclaimer: disclaimerSectionEl,
       calculator: calculatorLayoutEl,
       eligibility: eligibilitySectionEl,
+      eng_portal: engPortalSectionEl,
       contact_us: contactSectionEl,
       social_links: socialLinksSectionEl,
     };
 
     var order = Array.isArray(layout.sectionOrder)
       ? layout.sectionOrder.slice()
-      : ['disclaimer', 'calculator', 'eligibility', 'contact_us', 'social_links'];
-    ['disclaimer', 'calculator', 'eligibility', 'contact_us', 'social_links'].forEach(function (id) {
+      : ['disclaimer', 'calculator', 'eligibility', 'eng_portal', 'contact_us', 'social_links'];
+    ['disclaimer', 'calculator', 'eligibility', 'eng_portal', 'contact_us', 'social_links'].forEach(function (id) {
       if (order.indexOf(id) === -1) order.push(id);
     });
 
@@ -572,7 +673,13 @@
         if (!elNode) return;
         publicMainContainer.appendChild(elNode);
         var shouldHide = isMaintenanceActive || hidden.indexOf(secId) !== -1;
+        if (secId === 'calculator' || secId === 'disclaimer') {
+          shouldHide = false;
+        }
         if (secId === 'social_links' && elNode.dataset.hasLinks !== 'true') {
+          shouldHide = true;
+        }
+        if (secId === 'eng_portal' && elNode.dataset.hasPortal !== 'true') {
           shouldHide = true;
         }
         if (secId === 'contact_us' && DATA.meta && DATA.meta.showContactSection === false) {

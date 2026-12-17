@@ -512,17 +512,6 @@ export async function revokeAllStaffSessionsAndWipePasswords(opts) {
     }
   });
 
-  var logId = generateDocId('rlog');
-  batch.set(doc(db, 'root_audit_logs', logId), {
-    logId: logId,
-    actorUid: user.uid,
-    section: 'التحكم الطارئ',
-    summary: wipePasswords
-      ? 'إيقاف كل الجلسات وشطب كلمات مرور جميع الحسابات (' + adminsSnap.size + ' حساب) دون حذف المستخدمين'
-      : 'إيقاف جميع الجلسات النشطة فوراً (' + adminsSnap.size + ' حساب) دون حذف المستخدمين',
-    createdAt: serverTimestamp(),
-  });
-
   try {
     await batch.commit();
     return { affectedCount: adminsSnap.size, wipePasswords: wipePasswords };
@@ -970,6 +959,7 @@ function buildCleanConfigPayload(configData) {
     disclaimer: true,
     calculator: true,
     eligibility: true,
+    eng_portal: true,
     contact_us: true,
     social_links: true,
   };
@@ -978,14 +968,14 @@ function buildCleanConfigPayload(configData) {
         return allowedSections[s];
       })
     : [];
-  ['disclaimer', 'calculator', 'eligibility', 'contact_us', 'social_links'].forEach(function (defId) {
+  ['disclaimer', 'calculator', 'eligibility', 'eng_portal', 'contact_us', 'social_links'].forEach(function (defId) {
     if (cleanSectionOrder.indexOf(defId) === -1) {
       cleanSectionOrder.push(defId);
     }
   });
   var cleanHiddenSections = Array.isArray(rawLayout.hiddenSections)
     ? rawLayout.hiddenSections.filter(function (s) {
-        return allowedSections[s];
+        return allowedSections[s] && s !== 'calculator' && s !== 'disclaimer';
       })
     : [];
   var cleanQuestionOrder = Array.isArray(rawLayout.questionOrder)
@@ -1015,6 +1005,26 @@ function buildCleanConfigPayload(configData) {
   var cleanMeta = Object.assign({}, rawMeta);
   if ('calculatorLinkUrl' in cleanMeta) {
     cleanMeta.calculatorLinkUrl = sanitizeLinkUrl(cleanMeta.calculatorLinkUrl);
+  }
+  if ('engPortalUrl' in cleanMeta) {
+    cleanMeta.engPortalUrl = sanitizeLinkUrl(cleanMeta.engPortalUrl);
+  }
+  if ('engPortalTitle' in cleanMeta) {
+    cleanMeta.engPortalTitle =
+      String(cleanMeta.engPortalTitle || '').trim().slice(0, 140) ||
+      'البوابة الرقمية للجنة كلية الهندسة';
+  }
+  if ('engPortalSubtitle' in cleanMeta) {
+    cleanMeta.engPortalSubtitle = String(cleanMeta.engPortalSubtitle || '').trim().slice(0, 240);
+  }
+  if ('engPortalStyle' in cleanMeta) {
+    cleanMeta.engPortalStyle =
+      cleanMeta.engPortalStyle === 'cream_bordered' || cleanMeta.engPortalStyle === 'compact_bar'
+        ? cleanMeta.engPortalStyle
+        : 'maroon_gold';
+  }
+  if ('showEngPortalLink' in cleanMeta) {
+    cleanMeta.showEngPortalLink = Boolean(cleanMeta.showEngPortalLink);
   }
   if ('contactEmail' in cleanMeta) {
     var rawEmail = String(cleanMeta.contactEmail || '').trim().toLowerCase().slice(0, 200);
@@ -1086,7 +1096,6 @@ export async function saveConfigWithSnapshotAndAudit(opts) {
   var isRootActor = Boolean(opts && opts.isRootActor);
   var actorUsername = isRootActor ? 'system_backup' : getActorUsername(user);
   var snapshotId = generateDocId('snap');
-  var logId = generateDocId('log');
   var section = String((opts && opts.section) || 'إعدادات الحاسبة').slice(0, 120);
   var summary = String((opts && opts.summary) || 'تعديل إعدادات الحاسبة').slice(0, 600);
   var actionType = (opts && opts.actionType) || 'config_update';
@@ -1123,7 +1132,7 @@ export async function saveConfigWithSnapshotAndAudit(opts) {
     updatedAt: serverTimestamp(),
   });
 
-  // دائماً نحفظ النسخة التي كانت قبل التعديل/الحذف/الاستعادة لإمكانية الرجوع إليها بدقة
+  // دائماً نحفظ النسخة التي كانت قبل التعديل/الحذف/الاستعادة لإمكانية التراجع والاستعادة خلال 24 ساعة
   var snapshotPayload = prevPayload;
   var snapshotSummary =
     actionType === 'config_update'
@@ -1142,30 +1151,9 @@ export async function saveConfigWithSnapshotAndAudit(opts) {
   });
   batch.set(doc(db, 'config', 'calculator'), nextPayload);
 
-  if (isRootActor) {
-    batch.set(doc(db, 'root_audit_logs', logId), {
-      logId: logId,
-      actorUid: user.uid,
-      section: section,
-      summary: summary,
-      createdAt: serverTimestamp(),
-    });
-  } else {
-    batch.set(doc(db, 'admin_audit_logs', logId), {
-      logId: logId,
-      actorUid: user.uid,
-      actorUsername: actorUsername,
-      actionType: actionType,
-      section: section,
-      summary: summary,
-      snapshotId: snapshotId,
-      createdAt: serverTimestamp(),
-    });
-  }
-
   try {
     await batch.commit();
-    return { snapshotId: snapshotId, logId: logId };
+    return { snapshotId: snapshotId };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'config/calculator');
   }
@@ -1177,217 +1165,100 @@ export async function saveManualEmergencySnapshot(configData, summaryText) {
     throw new Error('Authentication required');
   }
   var snapshotId = generateDocId('snap');
-  var logId = generateDocId('log');
   var cleanPayload = buildCleanConfigPayload(configData);
   var summary = String(summaryText || 'نسخة طوارئ يدوية محفوظة بواسطة المالك').slice(0, 400);
 
-  var batch = writeBatch(db);
-  batch.set(doc(db, 'config_snapshots', snapshotId), {
-    snapshotId: snapshotId,
-    actorUid: user.uid,
-    actorUsername: 'system_backup',
-    section: 'نسخة طوارئ يدوية',
-    summary: summary,
-    configData: cleanPayload,
-    createdAt: serverTimestamp(),
-  });
-  batch.set(doc(db, 'root_audit_logs', logId), {
-    logId: logId,
-    actorUid: user.uid,
-    section: 'النسخ الاحتياطي',
-    summary: summary,
-    createdAt: serverTimestamp(),
-  });
-
   try {
-    await batch.commit();
+    await setDoc(doc(db, 'config_snapshots', snapshotId), {
+      snapshotId: snapshotId,
+      actorUid: user.uid,
+      actorUsername: 'system_backup',
+      section: 'نسخة طوارئ يدوية',
+      summary: summary,
+      configData: cleanPayload,
+      createdAt: serverTimestamp(),
+    });
     return snapshotId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, 'config_snapshots/' + snapshotId);
   }
 }
 
-export async function recordRootAuditLog(opts) {
-  var user = auth.currentUser;
-  if (!user) return null;
-  var logId = generateDocId('rlog');
-  var path = 'root_audit_logs/' + logId;
+export async function loadCertifiedBaseline() {
+  var path = 'certified_baselines/main';
   try {
-    await setDoc(doc(db, 'root_audit_logs', logId), {
-      logId: logId,
-      actorUid: user.uid,
-      section: String((opts && opts.section) || 'بوابة الطوارئ').slice(0, 120),
-      summary: String((opts && opts.summary) || 'إجراء طوارئ').slice(0, 600),
-      createdAt: serverTimestamp(),
-    });
-    return logId;
+    var snap = await getDoc(doc(db, 'certified_baselines', 'main'));
+    if (!snap.exists()) return null;
+    var data = snap.data() || {};
+    var tsMs =
+      data.approvedAt && typeof data.approvedAt.toMillis === 'function'
+        ? data.approvedAt.toMillis()
+        : Date.now();
+    var tsIso =
+      data.approvedAt && typeof data.approvedAt.toDate === 'function'
+        ? data.approvedAt.toDate().toISOString()
+        : new Date(tsMs).toISOString();
+    return {
+      baselineId: data.baselineId || 'main',
+      approvedByUid: data.approvedByUid || '',
+      note: data.note || 'النسخة المعتمدة الأصلية',
+      configData: data.configData || null,
+      approvedAtIso: tsIso,
+      approvedAtMs: tsMs,
+    };
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.GET, path);
   }
 }
 
-export async function fetchRootAuditLogs() {
-  var path = 'root_audit_logs';
-  try {
-    var q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(60));
-    var snap = await getDocs(q);
-    return snap.docs.map(function (d) {
-      var data = d.data();
-      var tsIso =
-        data.createdAt && typeof data.createdAt.toDate === 'function'
-          ? data.createdAt.toDate().toISOString()
-          : new Date().toISOString();
-      return Object.assign({}, data, { createdAtIso: tsIso });
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function recordAdminAuditLog(opts) {
+export async function saveCertifiedBaseline(configData, noteText) {
   var user = auth.currentUser;
   if (!user) {
-    return null;
+    throw new Error('Authentication required');
   }
-  var logId = generateDocId('log');
-  var path = 'admin_audit_logs/' + logId;
-  var payload = {
-    logId: logId,
-    actorUid: user.uid,
-    actorUsername: getActorUsername(user),
-    actionType: (opts && opts.actionType) || 'config_update',
-    section: String((opts && opts.section) || 'الإدارة').slice(0, 120),
-    summary: String((opts && opts.summary) || 'إجراء إداري').slice(0, 600),
-    createdAt: serverTimestamp(),
-  };
-  if (opts && opts.snapshotId) {
-    payload.snapshotId = String(opts.snapshotId).slice(0, 128);
-  }
-  try {
-    await setDoc(doc(db, 'admin_audit_logs', logId), payload);
-    return logId;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
+  var path = 'certified_baselines/main';
+  var cleanPayload = buildCleanConfigPayload(configData);
+  var cleanNote =
+    String(noteText || 'النسخة المعتمدة الأصلية لهيئة الموقع').trim().slice(0, 300) ||
+    'النسخة المعتمدة الأصلية لهيئة الموقع';
 
-export async function fetchAdminAuditLogs() {
-  var path = 'admin_audit_logs';
   try {
-    var q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(60));
-    var snap = await getDocs(q);
-    return snap.docs.map(function (d) {
-      var data = d.data();
-      var tsIso =
-        data.createdAt && typeof data.createdAt.toDate === 'function'
-          ? data.createdAt.toDate().toISOString()
-          : new Date().toISOString();
-      return Object.assign({}, data, { createdAtIso: tsIso });
+    await setDoc(doc(db, 'certified_baselines', 'main'), {
+      baselineId: 'main',
+      approvedByUid: user.uid,
+      note: cleanNote,
+      configData: cleanPayload,
+      approvedAt: serverTimestamp(),
     });
+    return {
+      baselineId: 'main',
+      note: cleanNote,
+      configData: cleanPayload,
+    };
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 export async function fetchConfigSnapshots() {
   var path = 'config_snapshots';
   try {
-    var q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(25));
+    var q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(40));
     var snap = await getDocs(q);
     return snap.docs.map(function (d) {
       var data = d.data();
+      var tsMs =
+        data.createdAt && typeof data.createdAt.toMillis === 'function'
+          ? data.createdAt.toMillis()
+          : Date.now();
       var tsIso =
         data.createdAt && typeof data.createdAt.toDate === 'function'
           ? data.createdAt.toDate().toISOString()
-          : new Date().toISOString();
-      return Object.assign({}, data, { createdAtIso: tsIso });
+          : new Date(tsMs).toISOString();
+      return Object.assign({}, data, { createdAtIso: tsIso, createdAtMs: tsMs });
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function recordAdminAccessLog(entry) {
-  var user = auth.currentUser;
-  if (!user || !entry || entry.actorRole === 'root_admin') {
-    return null;
-  }
-  var logId = generateDocId('acc');
-  var path = 'admin_access_logs/' + logId;
-  var cleanCat =
-    entry.deviceCategory === 'mobile' || entry.deviceCategory === 'tablet'
-      ? entry.deviceCategory
-      : 'desktop';
-
-  var payload = {
-    logId: logId,
-    actorUid: user.uid,
-    actorUsername: String(entry.actorUsername || getActorUsername(user)).slice(0, 64),
-    actorRole: entry.actorRole === 'super_admin' ? 'super_admin' : 'admin',
-    deviceCategory: cleanCat,
-    deviceLabel: String(entry.deviceLabel || 'جهاز غير محدد').slice(0, 120),
-    browserName: String(entry.browserName || 'متصفح غير محدد').slice(0, 80),
-    screenResolution: String(entry.screenResolution || '').slice(0, 40),
-    timezone: String(entry.timezone || '').slice(0, 80),
-    createdAt: serverTimestamp(),
-  };
-
-  try {
-    await setDoc(doc(db, 'admin_access_logs', logId), payload);
-    return logId;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
-
-export async function fetchAdminAccessLogs() {
-  var path = 'admin_access_logs';
-  try {
-    var q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(80));
-    var snap = await getDocs(q);
-    return snap.docs.map(function (d) {
-      var data = d.data();
-      var tsIso =
-        data.createdAt && typeof data.createdAt.toDate === 'function'
-          ? data.createdAt.toDate().toISOString()
-          : new Date().toISOString();
-      return Object.assign({}, data, { createdAtIso: tsIso });
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function deleteAdminAccessLogs(mode) {
-  var user = auth.currentUser;
-  if (!user) throw new Error('Authentication required');
-  var path = 'admin_access_logs';
-  try {
-    var snap = await getDocs(query(collection(db, path), limit(250)));
-    if (snap.empty) return 0;
-
-    var targets = snap.docs.filter(function (d) {
-      if (mode === 'all') return true;
-      var data = d.data() || {};
-      return (
-        'latitude' in data ||
-        'longitude' in data ||
-        'accuracyMeters' in data ||
-        'locationStatus' in data ||
-        data.stage === 'gate_verified' ||
-        !data.actorUsername
-      );
-    });
-    if (!targets.length) return 0;
-
-    var batch = writeBatch(db);
-    targets.slice(0, 200).forEach(function (d) {
-      batch.delete(d.ref);
-    });
-    await batch.commit();
-    return Math.min(targets.length, 200);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -1851,21 +1722,6 @@ export async function restoreAnalyticsSnapshot(snapshot) {
     batch.set(doc(db, 'analytics_events', evId), payload);
   });
 
-  var rlogId = generateDocId('rlog');
-  batch.set(doc(db, 'root_audit_logs', rlogId), {
-    logId: rlogId,
-    actorUid: user.uid,
-    section: 'نسخ التحليلات',
-    summary:
-      'استعادة نسخة احتياطية للتحليلات (' +
-      events.length +
-      ' حدث) للفترة: ' +
-      String(snapshot.periodStartIso || '').slice(0, 10) +
-      ' ← ' +
-      String(snapshot.periodEndIso || '').slice(0, 10),
-    createdAt: serverTimestamp(),
-  });
-
   await batch.commit();
   return events.length;
 }
@@ -2015,14 +1871,9 @@ if (typeof window !== 'undefined') {
     saveRemoteCalculatorConfig: saveRemoteCalculatorConfig,
     saveConfigWithSnapshotAndAudit: saveConfigWithSnapshotAndAudit,
     saveManualEmergencySnapshot: saveManualEmergencySnapshot,
-    recordAdminAuditLog: recordAdminAuditLog,
-    recordRootAuditLog: recordRootAuditLog,
-    fetchAdminAuditLogs: fetchAdminAuditLogs,
-    fetchRootAuditLogs: fetchRootAuditLogs,
+    loadCertifiedBaseline: loadCertifiedBaseline,
+    saveCertifiedBaseline: saveCertifiedBaseline,
     fetchConfigSnapshots: fetchConfigSnapshots,
-    recordAdminAccessLog: recordAdminAccessLog,
-    fetchAdminAccessLogs: fetchAdminAccessLogs,
-    deleteAdminAccessLogs: deleteAdminAccessLogs,
     recordAnalyticsEvent: recordAnalyticsEvent,
     fetchAdminAnalytics: fetchAdminAnalytics,
     saveManualAnalyticsSnapshot: saveManualAnalyticsSnapshot,

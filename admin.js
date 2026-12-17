@@ -26,16 +26,9 @@
   var selectedInstIndex = 0;
   var analyticsRange = { preset: 'all', fromDate: '', toDate: '' };
 
-  var AUTH_LOGGED_KEY = 'gc_admin_auth_logged_v1';
   var previewBar = document.getElementById('draft-preview-bar');
   var previewBackupLiveConfig = null;
   var previewDeviceMode = 'desktop';
-
-  function clearStaffTelemetrySession() {
-    try {
-      sessionStorage.removeItem(AUTH_LOGGED_KEY);
-    } catch (e) {}
-  }
 
   function detachSessionWatch() {
     if (typeof stopSessionWatch === 'function') {
@@ -69,7 +62,6 @@
     }
     stopSessionWatch = window.GRANTS_FIREBASE.subscribeStaffSessionWatch(uid, function (reason) {
       detachSessionWatch();
-      clearStaffTelemetrySession();
       staffNoticeReason = reason || 'session_revoked';
       isFrozenStaffNotice = reason === 'frozen';
       currentRole = null;
@@ -86,6 +78,7 @@
     var bannerText = document.getElementById('maintenance-banner-text');
     var calcWrap = document.getElementById('calculator-layout-wrap');
     var eligWrap = document.getElementById('eligibility-section-wrap');
+    var engPortalWrap = document.getElementById('eng-portal-section');
     var contactWrap = document.getElementById('contact-section');
     var socialWrap = document.getElementById('social-links-section');
     if (!banner || !calcWrap || !eligWrap) return;
@@ -99,6 +92,7 @@
       banner.classList.remove('is-hidden');
       calcWrap.classList.add('is-hidden');
       eligWrap.classList.add('is-hidden');
+      if (engPortalWrap) engPortalWrap.classList.add('is-hidden');
       if (contactWrap) contactWrap.classList.add('is-hidden');
       if (socialWrap) socialWrap.classList.add('is-hidden');
     } else {
@@ -111,66 +105,6 @@
       }
     }
   };
-
-  function collectDeviceDetails() {
-    var ua = navigator.userAgent || '';
-    var w = window.innerWidth || 0;
-    var deviceCategory = 'desktop';
-    if (/iPad|Tablet|PlayBook|Silk/i.test(ua) || (w >= 600 && w <= 1024 && /Android/i.test(ua))) {
-      deviceCategory = 'tablet';
-    } else if (/Mobi|Android|iPhone|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua) || w < 640) {
-      deviceCategory = 'mobile';
-    }
-
-    var osLabel = 'كمبيوتر';
-    if (/iPhone/i.test(ua)) osLabel = 'هاتف آيفون (iOS)';
-    else if (/iPad/i.test(ua)) osLabel = 'جهاز آيباد (iPadOS)';
-    else if (/Android/i.test(ua)) osLabel = deviceCategory === 'tablet' ? 'جهاز لوحي أندرويد' : 'هاتف أندرويد';
-    else if (/Windows/i.test(ua)) osLabel = 'كمبيوتر ويندوز';
-    else if (/Macintosh|Mac OS/i.test(ua)) osLabel = 'كمبيوتر ماك';
-    else if (/Linux/i.test(ua)) osLabel = 'جهاز لينكس';
-
-    var browserName = 'متصفح غير محدد';
-    if (/Edg\//i.test(ua)) browserName = 'Microsoft Edge';
-    else if (/SamsungBrowser/i.test(ua)) browserName = 'Samsung Internet';
-    else if (/OPR\//i.test(ua) || /Opera/i.test(ua)) browserName = 'Opera';
-    else if (/Firefox/i.test(ua)) browserName = 'Firefox';
-    else if (/Chrome/i.test(ua) && !/Edg/i.test(ua)) browserName = 'Chrome';
-    else if (/Safari/i.test(ua)) browserName = 'Safari';
-
-    var sw = window.screen && window.screen.width ? window.screen.width : 0;
-    var sh = window.screen && window.screen.height ? window.screen.height : 0;
-    var tz = '';
-    try {
-      tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-    } catch (e) {}
-
-    return {
-      deviceCategory: deviceCategory,
-      deviceLabel: osLabel,
-      browserName: browserName,
-      screenResolution: (sw && sh ? sw + '×' + sh : '') + ' (' + w + 'px)',
-      timezone: tz || 'غير محدد',
-    };
-  }
-
-  function maybeLogAuthenticatedEntry(user, profile) {
-    if (!user || !profile || profile.role === 'root_admin') return;
-    if (!window.GRANTS_FIREBASE || typeof window.GRANTS_FIREBASE.recordAdminAccessLog !== 'function') return;
-    try {
-      var loggedKey = sessionStorage.getItem(AUTH_LOGGED_KEY);
-      if (loggedKey === user.uid) return;
-      sessionStorage.setItem(AUTH_LOGGED_KEY, user.uid);
-    } catch (e) {}
-
-    var devInfo = collectDeviceDetails();
-    window.GRANTS_FIREBASE.recordAdminAccessLog(
-      Object.assign({}, devInfo, {
-        actorUsername: profile.username,
-        actorRole: profile.role,
-      })
-    ).catch(function () {});
-  }
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -223,6 +157,84 @@
     } catch (e) {
       return iso;
     }
+  }
+
+  function formatAuditTimestamp(ts) {
+    if (!ts) return '';
+    if (typeof ts.toDate === 'function') {
+      return formatTimestamp(ts.toDate().toISOString());
+    }
+    return formatTimestamp(ts);
+  }
+
+  function askActionConfirmation(actionQuestion, detailText, isDanger) {
+    return new Promise(function (resolve) {
+      var existing = document.querySelector('.admin-confirm-overlay');
+      if (existing && existing.parentNode) {
+        existing.parentNode.removeChild(existing);
+      }
+
+      var overlay = el('div', 'admin-confirm-overlay');
+      overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-modal', 'true');
+
+      var dialog = el('div', 'admin-confirm-dialog');
+      dialog.appendChild(el('h3', 'admin-confirm-title', 'تأكيد تنفيذ التعديل'));
+
+      var qText = String(actionQuestion || 'تنفيذ هذا الإجراء').trim();
+      var fullQuestion =
+        qText.indexOf('هل أنت متأكد') === 0 ? qText : 'هل أنت متأكد من ' + qText + '؟';
+      dialog.appendChild(el('p', 'admin-confirm-msg', fullQuestion));
+
+      if (detailText) {
+        dialog.appendChild(el('p', 'admin-confirm-detail', String(detailText)));
+      }
+
+      var actions = el('div', 'admin-confirm-actions');
+      var confirmBtn = el(
+        'button',
+        isDanger ? 'btn btn-danger' : 'btn btn-primary',
+        'نعم، تأكيد التنفيذ'
+      );
+      confirmBtn.type = 'button';
+
+      var cancelBtn = el('button', 'btn btn-secondary', 'إلغاء');
+      cancelBtn.type = 'button';
+
+      function cleanup(result) {
+        document.removeEventListener('keydown', onKeyDown);
+        if (overlay && overlay.parentNode) {
+          overlay.parentNode.removeChild(overlay);
+        }
+        resolve(result);
+      }
+
+      function onKeyDown(ev) {
+        if (ev.key === 'Escape') {
+          cleanup(false);
+        }
+      }
+
+      confirmBtn.addEventListener('click', function () {
+        cleanup(true);
+      });
+      cancelBtn.addEventListener('click', function () {
+        cleanup(false);
+      });
+      overlay.addEventListener('click', function (ev) {
+        if (ev.target === overlay) {
+          cleanup(false);
+        }
+      });
+
+      document.addEventListener('keydown', onKeyDown);
+      actions.appendChild(cancelBtn);
+      actions.appendChild(confirmBtn);
+      dialog.appendChild(actions);
+      overlay.appendChild(dialog);
+      document.body.appendChild(overlay);
+      confirmBtn.focus();
+    });
   }
 
   function sortedEntries(mapObj, limit) {
@@ -483,26 +495,6 @@
     return changes.join(' · ').slice(0, 580);
   }
 
-  function logAdminAction(actionType, section, summary) {
-    if (!window.GRANTS_FIREBASE) return;
-    if (currentRole === 'root_admin') {
-      if (typeof window.GRANTS_FIREBASE.recordRootAuditLog === 'function') {
-        window.GRANTS_FIREBASE.recordRootAuditLog({
-          section: section,
-          summary: summary,
-        }).catch(function () {});
-      }
-      return;
-    }
-    if (typeof window.GRANTS_FIREBASE.recordAdminAuditLog === 'function') {
-      window.GRANTS_FIREBASE.recordAdminAuditLog({
-        actionType: actionType,
-        section: section,
-        summary: summary,
-      }).catch(function () {});
-    }
-  }
-
   function renderBarListCard(title, rows, totalBase) {
     var card = el('div', 'admin-card');
     card.appendChild(el('h3', 'admin-card-title', title));
@@ -583,62 +575,61 @@
         var saveSnapNowBtn = el('button', 'btn btn-gold', 'حفظ نسخة احتياطية للتحليلات الآن');
         saveSnapNowBtn.type = 'button';
         saveSnapNowBtn.addEventListener('click', function () {
-          saveSnapNowBtn.disabled = true;
-          window.GRANTS_FIREBASE.saveManualAnalyticsSnapshot(
-            'نسخة احتياطية يدوية للتحليلات (' + (stats.periodLabel || 'منذ الإطلاق') + ')',
-            true
-          )
-            .then(function () {
-              saveSnapNowBtn.disabled = false;
-              showInlineStatus(
-                statusNotice,
-                'تم حفظ نسخة احتياطية للتحليلات بتفاصيلها وفترتها في تبويب السجلات والنسخ.',
-                false
-              );
-            })
-            .catch(function (err) {
-              saveSnapNowBtn.disabled = false;
-              showInlineStatus(
-                statusNotice,
-                'تعذر حفظ النسخة: ' + formatFriendlySaveError(err),
-                true
-              );
-            });
+          askActionConfirmation(
+            'حفظ نسخة احتياطية للتحليلات الآن',
+            'سيتم أرشفة ملخص وآخر الأحداث للفترة الحالية.',
+            false
+          ).then(function (ok) {
+            if (!ok) return;
+            saveSnapNowBtn.disabled = true;
+            window.GRANTS_FIREBASE.saveManualAnalyticsSnapshot(
+              'نسخة احتياطية يدوية للتحليلات (' + (stats.periodLabel || 'منذ الإطلاق') + ')',
+              true
+            )
+              .then(function () {
+                saveSnapNowBtn.disabled = false;
+                showInlineStatus(
+                  statusNotice,
+                  'تم حفظ نسخة احتياطية للتحليلات بتفاصيلها وفترتها في تبويب النسخة المعتمدة والنسخ الاحتياطية.',
+                  false
+                );
+              })
+              .catch(function (err) {
+                saveSnapNowBtn.disabled = false;
+                showInlineStatus(
+                  statusNotice,
+                  'تعذر حفظ النسخة: ' + formatFriendlySaveError(err),
+                  true
+                );
+              });
+          });
         });
         toolbar.appendChild(saveSnapNowBtn);
       }
 
-      var resetConfirmPending = false;
       var resetStatsBtn = el('button', 'btn btn-danger', 'مسح دفعة من سجل التحليلات');
       resetStatsBtn.type = 'button';
       resetStatsBtn.addEventListener('click', function () {
-        if (!resetConfirmPending) {
-          resetConfirmPending = true;
-          resetStatsBtn.textContent = 'اضغط مرة أخرى لتأكيد الحذف (مع حفظ نسخة للمالك)';
-          return;
-        }
-        resetStatsBtn.disabled = true;
-        window.GRANTS_FIREBASE.clearRemoteAnalyticsBatch(currentRole === 'root_admin')
-          .then(function (res) {
-            var deletedCount =
-              typeof res === 'number' ? res : res && typeof res.deletedCount === 'number' ? res.deletedCount : 0;
-            logAdminAction(
-              'analytics_clear',
-              'التحليلات العامة',
-              'مسح دفعة من سجل التحليلات (' + deletedCount + ' سجل) مع أرشفة نسخة احتياطية تلقائية'
-            );
-            renderPortalView();
-          })
-          .catch(function (err) {
-            resetStatsBtn.disabled = false;
-            resetConfirmPending = false;
-            resetStatsBtn.textContent = 'مسح دفعة من سجل التحليلات';
-            showInlineStatus(
-              statusNotice,
-              'تعذر المسح: ' + formatFriendlySaveError(err),
-              true
-            );
-          });
+        askActionConfirmation(
+          'مسح دفعة من سجل التحليلات',
+          'سيتم حذف دفعة من السجلات مع حفظ نسخة احتياطية تلقائية قبل المسح.',
+          true
+        ).then(function (ok) {
+          if (!ok) return;
+          resetStatsBtn.disabled = true;
+          window.GRANTS_FIREBASE.clearRemoteAnalyticsBatch(currentRole === 'root_admin')
+            .then(function () {
+              renderPortalView();
+            })
+            .catch(function (err) {
+              resetStatsBtn.disabled = false;
+              showInlineStatus(
+                statusNotice,
+                'تعذر المسح: ' + formatFriendlySaveError(err),
+                true
+              );
+            });
+        });
       });
       toolbar.appendChild(resetStatsBtn);
     }
@@ -843,48 +834,6 @@
     );
 
     targetContainer.appendChild(chartsGrid);
-
-    var logCard = el('div', 'admin-card');
-    logCard.appendChild(el('h3', 'admin-card-title', 'أحدث العمليات الحسابية'));
-
-    if (!stats.recentLogs.length) {
-      logCard.appendChild(el('p', 'field-hint', 'لم يتم تنفيذ أي عملية حسابية حتى الآن.'));
-    } else {
-      var tableWrap = el('div', 'admin-table-wrap');
-      var table = el('table', 'admin-table');
-      var thead = el('thead');
-      var headRow = el('tr');
-      ['الوقت', 'الشهادة / اللواء', 'المؤسسة', 'الحالة', 'المعدل', 'النقاط'].forEach(function (h) {
-        headRow.appendChild(el('th', '', h));
-      });
-      thead.appendChild(headRow);
-      table.appendChild(thead);
-
-      var tbody = el('tbody');
-      stats.recentLogs.slice(0, 20).forEach(function (entry) {
-        var tr = el('tr');
-        tr.appendChild(el('td', 'tabular-nums', formatTimestamp(entry.timestamp)));
-        tr.appendChild(el('td', '', entry.district));
-        tr.appendChild(el('td', '', entry.institutionName));
-        tr.appendChild(el('td', '', entry.studentStatus === 'freshman' ? 'مستجد' : 'غير مستجد'));
-        tr.appendChild(el('td', 'tabular-nums', formatNumber(entry.gpa)));
-        tr.appendChild(
-          el(
-            'td',
-            'tabular-nums',
-            entry.isGeoMissing
-              ? formatNumber(entry.total) + ' (غير مكتمل)'
-              : formatNumber(entry.total)
-          )
-        );
-        tbody.appendChild(tr);
-      });
-      table.appendChild(tbody);
-      tableWrap.appendChild(table);
-      logCard.appendChild(tableWrap);
-    }
-
-    targetContainer.appendChild(logCard);
   }
 
   function formatFriendlySaveError(err) {
@@ -1048,23 +997,30 @@
         var publishNowBtn = el('button', 'btn btn-gold btn-compact', 'اعتماد ونشر التعديلات الآن');
         publishNowBtn.type = 'button';
         publishNowBtn.addEventListener('click', function () {
-          publishNowBtn.disabled = true;
-          publishNowBtn.textContent = 'جارٍ الحفظ والنشر...';
-          Promise.resolve(opts.onPublish())
-            .then(function () {
-              previewBackupLiveConfig = null;
-              exitDraftPreviewMode(false);
-              if (publicShell) publicShell.classList.add('is-hidden');
-              if (adminRoot) adminRoot.classList.remove('is-hidden');
-              renderPortalView();
-            })
-            .catch(function (err) {
-              publishNowBtn.disabled = false;
-              publishNowBtn.textContent = 'تعذر النشر — أعد المحاولة';
-              if (opts.statusBox) {
-                showInlineStatus(opts.statusBox, 'تعذر النشر: ' + formatFriendlySaveError(err), true);
-              }
-            });
+          askActionConfirmation(
+            'اعتماد ونشر التعديلات المعروضة في المعاينة (' + (opts.sectionName || 'الموقع') + ')',
+            'سيتم تطبيق هذه النسخة على الموقع لجميع الطلبة والزوار فوراً.',
+            false
+          ).then(function (ok) {
+            if (!ok) return;
+            publishNowBtn.disabled = true;
+            publishNowBtn.textContent = 'جارٍ الحفظ والنشر...';
+            Promise.resolve(opts.onPublish())
+              .then(function () {
+                previewBackupLiveConfig = null;
+                exitDraftPreviewMode(false);
+                if (publicShell) publicShell.classList.add('is-hidden');
+                if (adminRoot) adminRoot.classList.remove('is-hidden');
+                renderPortalView();
+              })
+              .catch(function (err) {
+                publishNowBtn.disabled = false;
+                publishNowBtn.textContent = 'تعذر النشر — أعد المحاولة';
+                if (opts.statusBox) {
+                  showInlineStatus(opts.statusBox, 'تعذر النشر: ' + formatFriendlySaveError(err), true);
+                }
+              });
+          });
         });
         actions.appendChild(publishNowBtn);
       }
@@ -1195,12 +1151,20 @@
     var saveBtn = el('button', 'btn btn-primary', 'حفظ النصوص لجميع المستخدمين');
     saveBtn.type = 'button';
     saveBtn.addEventListener('click', function () {
-      persistSuperAdminConfig(
-        collectTextsDraft(),
-        statusBox,
-        'تم حفظ النصوص والتنويهات وتعميمها في قاعدة البيانات بنجاح.',
-        'النصوص والتنويهات'
-      ).catch(function () {});
+      var draft = collectTextsDraft();
+      askActionConfirmation(
+        'حفظ تعديلات النصوص والتنويهات العامة وتعميمها',
+        'سيتم حفظ نسخة احتياطية لما قبل التعديل قبل النشر.',
+        false
+      ).then(function (ok) {
+        if (!ok) return;
+        persistSuperAdminConfig(
+          draft,
+          statusBox,
+          'تم حفظ النصوص والتنويهات وتعميمها في قاعدة البيانات بنجاح.',
+          'النصوص والتنويهات'
+        ).catch(function () {});
+      });
     });
 
     toolbar.appendChild(previewBtn);
@@ -1432,12 +1396,20 @@
     var saveBtn = el('button', 'btn btn-primary', 'حفظ المعادلات والنقاط');
     saveBtn.type = 'button';
     saveBtn.addEventListener('click', function () {
-      persistSuperAdminConfig(
-        collectScoringDraft(),
-        statusBox,
-        'تم حفظ المعادلات والنقاط في قاعدة البيانات بنجاح.',
-        'المعادلات والنقاط'
-      ).catch(function () {});
+      var draft = collectScoringDraft();
+      askActionConfirmation(
+        'حفظ تعديلات المعادلات ونقاط التقييم وتعميمها',
+        'ستؤثر هذه القيم مباشرة على احتساب نقاط الطلبة، مع حفظ نسخة احتياطية سابقة.',
+        false
+      ).then(function (ok) {
+        if (!ok) return;
+        persistSuperAdminConfig(
+          draft,
+          statusBox,
+          'تم حفظ المعادلات والنقاط في قاعدة البيانات بنجاح.',
+          'المعادلات والنقاط'
+        ).catch(function () {});
+      });
     });
 
     scoringActions.appendChild(previewScoringBtn);
@@ -1483,37 +1455,44 @@
     var addInstBtn = el('button', 'btn btn-secondary', 'إضافة مؤسسة جديدة');
     addInstBtn.type = 'button';
     addInstBtn.addEventListener('click', function () {
-      var firstDist = allDistricts[0] || {
-        district: 'قصبة عمان',
-        governorate: 'العاصمة',
-        region: 'إقليم الوسط',
-      };
-      data.institutions.push({
-        id: 'inst_' + Date.now(),
-        name: 'مؤسسة تعليمية جديدة',
-        category: 'university',
-        subCategoryLabel: 'جامعة حكومية',
-        affiliation: '',
-        branches: [
-          {
-            id: 'branch_' + Date.now(),
-            name: 'الحرم الرئيسي',
-            district: firstDist.district,
-            governorate: firstDist.governorate,
-            region: firstDist.region,
-            gradingSystem: 'scale_4',
-            gradingLabel: 'نظام 4 نقاط (2 إلى 4)',
-          },
-        ],
-      });
-      selectedInstIndex = data.institutions.length - 1;
-      window.GRANTS_CONFIG_STORE.saveOverrides(data, {
-        actionType: 'config_update',
-        section: 'المؤسسات والفروع',
-        summary: 'إضافة مؤسسة جديدة: مؤسسة تعليمية جديدة',
-        isRootActor: currentRole === 'root_admin',
-      }).then(function () {
-        renderPortalView();
+      askActionConfirmation(
+        'إضافة مؤسسة تعليمية جديدة إلى القائمة',
+        'سيتم إنشاء مؤسسة افتراضية قابلة للتعديل وحفظ نسخة احتياطية سابقة.',
+        false
+      ).then(function (ok) {
+        if (!ok) return;
+        var firstDist = allDistricts[0] || {
+          district: 'قصبة عمان',
+          governorate: 'العاصمة',
+          region: 'إقليم الوسط',
+        };
+        data.institutions.push({
+          id: 'inst_' + Date.now(),
+          name: 'مؤسسة تعليمية جديدة',
+          category: 'university',
+          subCategoryLabel: 'جامعة حكومية',
+          affiliation: '',
+          branches: [
+            {
+              id: 'branch_' + Date.now(),
+              name: 'الحرم الرئيسي',
+              district: firstDist.district,
+              governorate: firstDist.governorate,
+              region: firstDist.region,
+              gradingSystem: 'scale_4',
+              gradingLabel: 'نظام 4 نقاط (2 إلى 4)',
+            },
+          ],
+        });
+        selectedInstIndex = data.institutions.length - 1;
+        window.GRANTS_CONFIG_STORE.saveOverrides(data, {
+          actionType: 'config_update',
+          section: 'المؤسسات والفروع',
+          summary: 'إضافة مؤسسة جديدة: مؤسسة تعليمية جديدة',
+          isRootActor: currentRole === 'root_admin',
+        }).then(function () {
+          renderPortalView();
+        });
       });
     });
 
@@ -1673,12 +1652,20 @@
     var saveInstBtn = el('button', 'btn btn-primary', 'حفظ المؤسسة والفروع');
     saveInstBtn.type = 'button';
     saveInstBtn.addEventListener('click', function () {
-      persistSuperAdminConfig(
-        collectInstitutionsDraft(),
-        statusBox,
-        'تم حفظ بيانات المؤسسة وفروعها في قاعدة البيانات.',
-        'المؤسسات والفروع'
-      ).catch(function () {});
+      var draft = collectInstitutionsDraft();
+      askActionConfirmation(
+        'حفظ تعديلات المؤسسة وفروعها (' + (currentInst.name || '') + ')',
+        'سيتم تحديث بيانات المؤسسة وحفظ نسخة سابقة للاستعادة.',
+        false
+      ).then(function (ok) {
+        if (!ok) return;
+        persistSuperAdminConfig(
+          draft,
+          statusBox,
+          'تم حفظ بيانات المؤسسة وفروعها في قاعدة البيانات.',
+          'المؤسسات والفروع'
+        ).catch(function () {});
+      });
     });
 
     var delInstBtn = el('button', 'btn btn-danger', 'حذف المؤسسة');
@@ -1691,15 +1678,22 @@
       var removedName = data.institutions[selectedInstIndex]
         ? data.institutions[selectedInstIndex].name
         : '';
-      data.institutions.splice(selectedInstIndex, 1);
-      selectedInstIndex = 0;
-      window.GRANTS_CONFIG_STORE.saveOverrides(data, {
-        actionType: 'config_update',
-        section: 'المؤسسات والفروع',
-        summary: 'حذف مؤسسة: ' + removedName,
-        isRootActor: currentRole === 'root_admin',
-      }).then(function () {
-        renderPortalView();
+      askActionConfirmation(
+        'حذف المؤسسة (' + removedName + ') نهائياً من القائمة الحالية',
+        'تُحفظ نسخة ما قبل الحذف تلقائياً في تبويب الاستعادة خلال آخر 24 ساعة.',
+        true
+      ).then(function (ok) {
+        if (!ok) return;
+        data.institutions.splice(selectedInstIndex, 1);
+        selectedInstIndex = 0;
+        window.GRANTS_CONFIG_STORE.saveOverrides(data, {
+          actionType: 'config_update',
+          section: 'المؤسسات والفروع',
+          summary: 'حذف مؤسسة: ' + removedName,
+          isRootActor: currentRole === 'root_admin',
+        }).then(function () {
+          renderPortalView();
+        });
       });
     });
 
@@ -1841,12 +1835,20 @@
     var saveBtn = el('button', 'btn btn-primary', 'حفظ الشروط والألوية');
     saveBtn.type = 'button';
     saveBtn.addEventListener('click', function () {
-      persistSuperAdminConfig(
-        collectConditionsDraft(),
-        statusBox,
-        'تم حفظ الشروط والألوية في قاعدة البيانات.',
-        'الشروط والألوية'
-      ).catch(function () {});
+      var draft = collectConditionsDraft();
+      askActionConfirmation(
+        'حفظ تعديلات شروط الأهلية والألوية وتعميمها',
+        'سيتم حفظ نسخة احتياطية سابقة قبل التحديث.',
+        false
+      ).then(function (ok) {
+        if (!ok) return;
+        persistSuperAdminConfig(
+          draft,
+          statusBox,
+          'تم حفظ الشروط والألوية في قاعدة البيانات.',
+          'الشروط والألوية'
+        ).catch(function () {});
+      });
     });
 
     condActions.appendChild(previewCondBtn);
@@ -1861,7 +1863,6 @@
     card.appendChild(el('h3', 'admin-card-title', 'إدارة حسابات الأدمن والسوبر أدمن'));
     var statusBox = el('div', 'admin-status is-hidden');
 
-    // إنشاء حساب أدمن أو سوبر أدمن جديد باسم مستخدم وكلمة مرور
     var createBox = el('div', 'editor-subbox');
     createBox.appendChild(el('strong', '', 'إنشاء حساب أدمن أو سوبر أدمن جديد'));
 
@@ -1876,7 +1877,7 @@
     var newRoleSel = el('select', 'field-control');
     [
       { v: 'admin', l: 'أدمن عادي (عرض التحليلات العامة فقط)' },
-      { v: 'super_admin', l: 'سوبر أدمن (تحليلات + تعديل كامل)' },
+      { v: 'super_admin', l: 'سوبر أدمن (تحليلات + تعديل المحتوى واستعادة آخر 24 ساعة)' },
     ].forEach(function (r) {
       var opt = el('option');
       opt.value = r.v;
@@ -1960,7 +1961,7 @@
                   var editRoleSel = el('select', 'field-control');
                   [
                     { v: 'admin', l: 'أدمن عادي (التحليلات فقط)' },
-                    { v: 'super_admin', l: 'سوبر أدمن (تحكم كامل)' },
+                    { v: 'super_admin', l: 'سوبر أدمن (تعديل المحتوى واستعادة آخر 24 ساعة)' },
                   ].forEach(function (r) {
                     var op = el('option');
                     op.value = r.v;
@@ -1986,36 +1987,32 @@
                   });
                   saveEditBtn.addEventListener('click', function () {
                     editErr.classList.add('is-hidden');
-                    saveEditBtn.disabled = true;
-                    window.GRANTS_FIREBASE.editStaffAccountByRoot(adm, {
-                      username: editUserIn.value.trim(),
-                      password: editPassField.input.value,
-                      role: editRoleSel.value,
-                    })
-                      .then(function (res) {
-                        logAdminAction(
-                          'staff_edit',
-                          'التحكم بكل الأدمن',
-                          'تعديل بيانات الحساب (' +
-                            displayName +
-                            ' ← ' +
-                            res.username +
-                            ') · الصلاحية: ' +
-                            (res.role === 'super_admin' ? 'سوبر أدمن' : 'أدمن عادي') +
-                            (res.credentialsChanged ? ' · مع تحديث كلمة المرور' : '')
-                        );
-                        showInlineStatus(
-                          statusBox,
-                          'تم تحديث بيانات الحساب (' + res.username + ') بنجاح.',
-                          false
-                        );
-                        loadAndRenderStaff();
+                    askActionConfirmation(
+                      'هل أنت متأكد من حفظ التعديلات على بيانات وصلاحية الحساب (' + displayName + ')؟',
+                      'سيتم تطبيق الاسم أو الصلاحية الجديدة مباشرة على هذا الحساب.',
+                      false
+                    ).then(function (ok) {
+                      if (!ok) return;
+                      saveEditBtn.disabled = true;
+                      window.GRANTS_FIREBASE.editStaffAccountByRoot(adm, {
+                        username: editUserIn.value.trim(),
+                        password: editPassField.input.value,
+                        role: editRoleSel.value,
                       })
-                      .catch(function (err) {
-                        saveEditBtn.disabled = false;
-                        editErr.textContent = window.GRANTS_FIREBASE.formatAuthErrorArabic(err);
-                        editErr.classList.remove('is-hidden');
-                      });
+                        .then(function (res) {
+                          showInlineStatus(
+                            statusBox,
+                            'تم تحديث بيانات الحساب (' + res.username + ') بنجاح.',
+                            false
+                          );
+                          loadAndRenderStaff();
+                        })
+                        .catch(function (err) {
+                          saveEditBtn.disabled = false;
+                          editErr.textContent = window.GRANTS_FIREBASE.formatAuthErrorArabic(err);
+                          editErr.classList.remove('is-hidden');
+                        });
+                    });
                   });
 
                   editActs.appendChild(saveEditBtn);
@@ -2039,21 +2036,23 @@
                   var revokeSessBtn = el('button', 'btn btn-secondary btn-compact', 'إيقاف الجلسة');
                   revokeSessBtn.type = 'button';
                   revokeSessBtn.addEventListener('click', function () {
-                    revokeSessBtn.disabled = true;
-                    window.GRANTS_FIREBASE.revokeOrWipeSingleStaff(adm.uid, 'revoke_session')
-                      .then(function () {
-                        logAdminAction(
-                          'staff_session_revoke',
-                          'التحكم بكل الأدمن',
-                          'إيقاف الجلسات النشطة للحساب (' + displayName + ') دون حذفه'
-                        );
-                        showInlineStatus(statusBox, 'تم إيقاف جلسات (' + displayName + ') فوراً دون حذف الحساب.', false);
-                        loadAndRenderStaff();
-                      })
-                      .catch(function (err) {
-                        revokeSessBtn.disabled = false;
-                        showInlineStatus(statusBox, 'تعذر الإيقاف: ' + (err.message || ''), true);
-                      });
+                    askActionConfirmation(
+                      'هل أنت متأكد من إيقاف الجلسة النشطة للحساب (' + displayName + ')؟',
+                      'سيتم إخراج هذا الحساب فوراً من لوحة الإدارة دون حذف بياناته.',
+                      true
+                    ).then(function (ok) {
+                      if (!ok) return;
+                      revokeSessBtn.disabled = true;
+                      window.GRANTS_FIREBASE.revokeOrWipeSingleStaff(adm.uid, 'revoke_session')
+                        .then(function () {
+                          showInlineStatus(statusBox, 'تم إيقاف جلسات (' + displayName + ') فوراً دون حذف الحساب.', false);
+                          loadAndRenderStaff();
+                        })
+                        .catch(function (err) {
+                          revokeSessBtn.disabled = false;
+                          showInlineStatus(statusBox, 'تعذر الإيقاف: ' + (err.message || ''), true);
+                        });
+                    });
                   });
                   row.appendChild(revokeSessBtn);
 
@@ -2061,42 +2060,46 @@
                     var wipePassBtn = el('button', 'btn btn-gold btn-compact', 'شطب كلمة المرور');
                     wipePassBtn.type = 'button';
                     wipePassBtn.addEventListener('click', function () {
-                      wipePassBtn.disabled = true;
-                      window.GRANTS_FIREBASE.revokeOrWipeSingleStaff(adm.uid, 'wipe_password')
-                        .then(function () {
-                          logAdminAction(
-                            'staff_password_wipe',
-                            'التحكم بكل الأدمن',
-                            'شطب صلاحية كلمة المرور وإيقاف جلسة الحساب (' + displayName + ') دون حذفه'
-                          );
-                          showInlineStatus(statusBox, 'تم إيقاف جلسة (' + displayName + ') وشطب كلمة مروره مع بقاء الحساب.', false);
-                          loadAndRenderStaff();
-                        })
-                        .catch(function (err) {
-                          wipePassBtn.disabled = false;
-                          showInlineStatus(statusBox, 'تعذر التنفيذ: ' + (err.message || ''), true);
-                        });
+                      askActionConfirmation(
+                        'هل أنت متأكد من شطب صلاحية كلمة المرور للحساب (' + displayName + ')؟',
+                        'لن يتمكن من تسجيل الدخول حتى تقوم بإعادة تفعيله.',
+                        true
+                      ).then(function (ok) {
+                        if (!ok) return;
+                        wipePassBtn.disabled = true;
+                        window.GRANTS_FIREBASE.revokeOrWipeSingleStaff(adm.uid, 'wipe_password')
+                          .then(function () {
+                            showInlineStatus(statusBox, 'تم إيقاف جلسة (' + displayName + ') وشطب كلمة مروره مع بقاء الحساب.', false);
+                            loadAndRenderStaff();
+                          })
+                          .catch(function (err) {
+                            wipePassBtn.disabled = false;
+                            showInlineStatus(statusBox, 'تعذر التنفيذ: ' + (err.message || ''), true);
+                          });
+                      });
                     });
                     row.appendChild(wipePassBtn);
                   } else {
                     var reactivateBtn = el('button', 'btn btn-primary btn-compact', 'إعادة تفعيل (تغيير كلمة المرور)');
                     reactivateBtn.type = 'button';
                     reactivateBtn.addEventListener('click', function () {
-                      reactivateBtn.disabled = true;
-                      window.GRANTS_FIREBASE.revokeOrWipeSingleStaff(adm.uid, 'reactivate_force_change')
-                        .then(function () {
-                          logAdminAction(
-                            'staff_reactivate',
-                            'التحكم بكل الأدمن',
-                            'إعادة تفعيل الحساب (' + displayName + ') مع إلزام تعيين كلمة مرور جديدة عند الدخول'
-                          );
-                          showInlineStatus(statusBox, 'تمت إعادة تفعيل (' + displayName + ') مع إلزامه بتغيير كلمة المرور عند الدخول.', false);
-                          loadAndRenderStaff();
-                        })
-                        .catch(function (err) {
-                          reactivateBtn.disabled = false;
-                          showInlineStatus(statusBox, 'تعذر التفعيل: ' + (err.message || ''), true);
-                        });
+                      askActionConfirmation(
+                        'هل أنت متأكد من إعادة تفعيل الحساب (' + displayName + ')؟',
+                        'سيُطلب من صاحب الحساب تعيين كلمة مرور جديدة عند أول دخول.',
+                        false
+                      ).then(function (ok) {
+                        if (!ok) return;
+                        reactivateBtn.disabled = true;
+                        window.GRANTS_FIREBASE.revokeOrWipeSingleStaff(adm.uid, 'reactivate_force_change')
+                          .then(function () {
+                            showInlineStatus(statusBox, 'تمت إعادة تفعيل (' + displayName + ') مع إلزامه بتغيير كلمة المرور عند الدخول.', false);
+                            loadAndRenderStaff();
+                          })
+                          .catch(function (err) {
+                            reactivateBtn.disabled = false;
+                            showInlineStatus(statusBox, 'تعذر التفعيل: ' + (err.message || ''), true);
+                          });
+                      });
                     });
                     row.appendChild(reactivateBtn);
                   }
@@ -2110,29 +2113,43 @@
                 toggleRoleBtn.type = 'button';
                 toggleRoleBtn.addEventListener('click', function () {
                   var nextRole = adm.role === 'super_admin' ? 'admin' : 'super_admin';
-                  window.GRANTS_FIREBASE.updateStaffRole(adm.uid, nextRole).then(function () {
-                    logAdminAction(
-                      'staff_role_update',
-                      'إدارة الحسابات',
-                      'تغيير صلاحية الحساب (' +
-                        displayName +
-                        ') إلى ' +
-                        (nextRole === 'super_admin' ? 'سوبر أدمن' : 'أدمن عادي')
-                    );
-                    loadAndRenderStaff();
+                  var nextLabel = nextRole === 'super_admin' ? 'سوبر أدمن' : 'أدمن عادي';
+                  askActionConfirmation(
+                    'هل أنت متأكد من تغيير صلاحية الحساب (' + displayName + ') إلى ' + nextLabel + '؟',
+                    'تتغيّر الصلاحيات المتاحة للحساب فوراً.',
+                    false
+                  ).then(function (ok) {
+                    if (!ok) return;
+                    toggleRoleBtn.disabled = true;
+                    window.GRANTS_FIREBASE.updateStaffRole(adm.uid, nextRole)
+                      .then(function () {
+                        loadAndRenderStaff();
+                      })
+                      .catch(function (err) {
+                        toggleRoleBtn.disabled = false;
+                        showInlineStatus(statusBox, 'تعذر تغيير الصلاحية: ' + (err.message || ''), true);
+                      });
                   });
                 });
 
                 var revokeBtn = el('button', 'btn btn-danger btn-compact', 'حذف الحساب');
                 revokeBtn.type = 'button';
                 revokeBtn.addEventListener('click', function () {
-                  window.GRANTS_FIREBASE.revokeStaffMember(adm.uid, adm.username).then(function () {
-                    logAdminAction(
-                      'staff_revoke',
-                      'إدارة الحسابات',
-                      'حذف الحساب (' + displayName + ')'
-                    );
-                    loadAndRenderStaff();
+                  askActionConfirmation(
+                    'هل أنت متأكد من حذف الحساب (' + displayName + ') نهائياً؟',
+                    'سيتم سحب صلاحية هذا الحساب وإزالته من قائمة الإدارة.',
+                    true
+                  ).then(function (ok) {
+                    if (!ok) return;
+                    revokeBtn.disabled = true;
+                    window.GRANTS_FIREBASE.revokeStaffMember(adm.uid, adm.username)
+                      .then(function () {
+                        loadAndRenderStaff();
+                      })
+                      .catch(function (err) {
+                        revokeBtn.disabled = false;
+                        showInlineStatus(statusBox, 'تعذر حذف الحساب: ' + (err.message || ''), true);
+                      });
                   });
                 });
 
@@ -2163,35 +2180,35 @@
         showInlineStatus(statusBox, 'يرجى إدخال اسم المستخدم وكلمة المرور.', true);
         return;
       }
-      createAccountBtn.disabled = true;
-      window.GRANTS_FIREBASE.createStaffAccount(uname, pass, roleVal)
-        .then(function (created) {
-          createAccountBtn.disabled = false;
-          newUsernameIn.value = '';
-          newPassField.input.value = '';
-          logAdminAction(
-            'staff_create',
-            'إدارة الحسابات',
-            'إنشاء حساب (' +
-              created.username +
-              ') بصلاحية ' +
-              (roleVal === 'super_admin' ? 'سوبر أدمن' : 'أدمن عادي')
-          );
-          showInlineStatus(
-            statusBox,
-            'تم إنشاء الحساب (' + created.username + ') وتفعيل صلاحيته فوراً.',
-            false
-          );
-          loadAndRenderStaff();
-        })
-        .catch(function (err) {
-          createAccountBtn.disabled = false;
-          showInlineStatus(
-            statusBox,
-            window.GRANTS_FIREBASE.formatAuthErrorArabic(err),
-            true
-          );
-        });
+      var roleLabel = roleVal === 'super_admin' ? 'سوبر أدمن' : 'أدمن عادي';
+      askActionConfirmation(
+        'هل أنت متأكد من إنشاء حساب (' + uname + ') بصلاحية ' + roleLabel + '؟',
+        'سيتمكن هذا الحساب من الدخول مباشرة حسب الصلاحية المحددة.',
+        false
+      ).then(function (ok) {
+        if (!ok) return;
+        createAccountBtn.disabled = true;
+        window.GRANTS_FIREBASE.createStaffAccount(uname, pass, roleVal)
+          .then(function (created) {
+            createAccountBtn.disabled = false;
+            newUsernameIn.value = '';
+            newPassField.input.value = '';
+            showInlineStatus(
+              statusBox,
+              'تم إنشاء الحساب (' + created.username + ') وتفعيل صلاحيته فوراً.',
+              false
+            );
+            loadAndRenderStaff();
+          })
+          .catch(function (err) {
+            createAccountBtn.disabled = false;
+            showInlineStatus(
+              statusBox,
+              window.GRANTS_FIREBASE.formatAuthErrorArabic(err),
+              true
+            );
+          });
+      });
     });
 
     loadAndRenderStaff();
@@ -2209,27 +2226,29 @@
         showInlineStatus(statusBox, 'كلمتا المرور غير متطابقتين.', true);
         return;
       }
-      updatePassBtn.disabled = true;
-      window.GRANTS_FIREBASE.changeMyPassword(myNewPass1Field.input.value)
-        .then(function () {
-          updatePassBtn.disabled = false;
-          myNewPass1Field.input.value = '';
-          myNewPass2Field.input.value = '';
-          logAdminAction(
-            'password_change',
-            'إدارة الحسابات',
-            'تحديث كلمة المرور الخاصة بالحساب الحالي'
-          );
-          showInlineStatus(statusBox, 'تم تحديث كلمة المرور بنجاح.', false);
-        })
-        .catch(function (err) {
-          updatePassBtn.disabled = false;
-          showInlineStatus(
-            statusBox,
-            window.GRANTS_FIREBASE.formatAuthErrorArabic(err),
-            true
-          );
-        });
+      askActionConfirmation(
+        'هل أنت متأكد من تحديث كلمة المرور الخاصة بحسابك الحالي؟',
+        'ستعتمد كلمة المرور الجديدة عند تسجيل الدخول في المرات القادمة.',
+        false
+      ).then(function (ok) {
+        if (!ok) return;
+        updatePassBtn.disabled = true;
+        window.GRANTS_FIREBASE.changeMyPassword(myNewPass1Field.input.value)
+          .then(function () {
+            updatePassBtn.disabled = false;
+            myNewPass1Field.input.value = '';
+            myNewPass2Field.input.value = '';
+            showInlineStatus(statusBox, 'تم تحديث كلمة المرور بنجاح.', false);
+          })
+          .catch(function (err) {
+            updatePassBtn.disabled = false;
+            showInlineStatus(
+              statusBox,
+              window.GRANTS_FIREBASE.formatAuthErrorArabic(err),
+              true
+            );
+          });
+      });
     });
     passBox.appendChild(makeFieldGroup('كلمة المرور الجديدة', myNewPass1Field.wrap));
     passBox.appendChild(makeFieldGroup('تأكيد كلمة المرور الجديدة', myNewPass2Field.wrap));
@@ -2238,7 +2257,7 @@
 
     // تصدير واستعادة الإعدادات الافتراضية (مع التحقق بكلمة مرور الحساب الحالي)
     var backupBox = el('div', 'editor-subbox');
-    backupBox.appendChild(el('strong', '', 'النسخ الاحتياطي واستعادة الإعدادات'));
+    backupBox.appendChild(el('strong', '', 'النسخ الاحتياطي واستعادة الإعدادات الافتراضية'));
 
     var exportDataBtn = el('button', 'btn btn-gold', 'تنزيل نسخة ملف data.js الحالية');
     exportDataBtn.type = 'button';
@@ -2286,7 +2305,7 @@
     confirmResetActions.appendChild(confirmExecuteResetBtn);
     confirmResetActions.appendChild(cancelResetBtn);
     confirmResetBox.appendChild(
-      makeFieldGroup('كلمة مرور الأدمن الحالي', confirmResetPassField.wrap)
+      makeFieldGroup('كلمة مرور المالك الحالي', confirmResetPassField.wrap)
     );
     confirmResetBox.appendChild(confirmResetErr);
     confirmResetBox.appendChild(confirmResetActions);
@@ -2311,32 +2330,39 @@
         confirmResetErr.classList.remove('is-hidden');
         return;
       }
-      confirmExecuteResetBtn.disabled = true;
-      window.GRANTS_FIREBASE.reauthenticateCurrentUser(pw)
-        .then(function () {
-          return window.GRANTS_CONFIG_STORE.clearOverrides({
-            section: 'النسخ الاحتياطي',
-            summary: 'استعادة الإعدادات الافتراضية للحاسبة بعد التحقق بكلمة المرور',
-            isRootActor: currentRole === 'root_admin',
+      askActionConfirmation(
+        'هل أنت متأكد من استعادة الإعدادات الافتراضية للحاسبة ومسح التخصيصات الحالية؟',
+        'سيتم حفظ نسخة من الإعدادات الحالية قبل تنفيذ الاستعادة.',
+        true
+      ).then(function (ok) {
+        if (!ok) return;
+        confirmExecuteResetBtn.disabled = true;
+        window.GRANTS_FIREBASE.reauthenticateCurrentUser(pw)
+          .then(function () {
+            return window.GRANTS_CONFIG_STORE.clearOverrides({
+              section: 'النسخ الاحتياطي',
+              summary: 'استعادة الإعدادات الافتراضية للحاسبة بعد التحقق بكلمة المرور',
+              isRootActor: currentRole === 'root_admin',
+            });
+          })
+          .then(function () {
+            confirmExecuteResetBtn.disabled = false;
+            confirmResetPassField.input.value = '';
+            confirmResetBox.classList.add('is-hidden');
+            showInlineStatus(
+              statusBox,
+              'تم التحقق واستعادة الإعدادات الافتراضية مع حفظ نسخة احتياطية سابقة.',
+              false
+            );
+            renderPortalView();
+          })
+          .catch(function (err) {
+            confirmExecuteResetBtn.disabled = false;
+            confirmResetErr.textContent =
+              (err && err.message) || 'كلمة المرور غير صحيحة، لم يتم تنفيذ الاستعادة.';
+            confirmResetErr.classList.remove('is-hidden');
           });
-        })
-        .then(function () {
-          confirmExecuteResetBtn.disabled = false;
-          confirmResetPassField.input.value = '';
-          confirmResetBox.classList.add('is-hidden');
-          showInlineStatus(
-            statusBox,
-            'تم التحقق واستعادة الإعدادات الافتراضية مع حفظ نسخة احتياطية سابقة.',
-            false
-          );
-          renderPortalView();
-        })
-        .catch(function (err) {
-          confirmExecuteResetBtn.disabled = false;
-          confirmResetErr.textContent =
-            (err && err.message) || 'كلمة المرور غير صحيحة، لم يتم تنفيذ الاستعادة.';
-          confirmResetErr.classList.remove('is-hidden');
-        });
+      });
     });
 
     backupBox.appendChild(restoreDefaultsBtn);
@@ -2347,19 +2373,139 @@
     return card;
   }
 
+  function buildAccountPasswordTab() {
+    var card = el('div', 'admin-card');
+    card.appendChild(el('h3', 'admin-card-title', 'إعدادات حساب السوبر أدمن'));
+    var statusBox = el('div', 'admin-status is-hidden');
+    card.appendChild(statusBox);
+
+    var passBox = el('div', 'editor-subbox');
+    passBox.appendChild(el('strong', '', 'تغيير كلمة المرور لحسابك الحالي'));
+    var myNewPass1Field = makePasswordField('أدخل كلمة المرور الجديدة (8 خانات فأكثر)', 'new-password');
+    var myNewPass2Field = makePasswordField('تأكيد كلمة المرور الجديدة', 'new-password');
+
+    var updatePassBtn = el('button', 'btn btn-primary', 'تحديث كلمة المرور');
+    updatePassBtn.type = 'button';
+    updatePassBtn.addEventListener('click', function () {
+      var p1 = myNewPass1Field.input.value;
+      var p2 = myNewPass2Field.input.value;
+      if (p1.length < 8) {
+        showInlineStatus(statusBox, 'يجب أن لا تقل كلمة المرور الجديدة عن 8 خانات.', true);
+        return;
+      }
+      if (p1 !== p2) {
+        showInlineStatus(statusBox, 'كلمتا المرور غير متطابقتين.', true);
+        return;
+      }
+      askActionConfirmation(
+        'هل أنت متأكد من تحديث كلمة المرور الخاصة بحسابك؟',
+        'ستستخدم كلمة المرور الجديدة عند تسجيل الدخول لاحقاً.',
+        false
+      ).then(function (ok) {
+        if (!ok) return;
+        updatePassBtn.disabled = true;
+        window.GRANTS_FIREBASE.changeMyPassword(p1)
+          .then(function () {
+            updatePassBtn.disabled = false;
+            myNewPass1Field.input.value = '';
+            myNewPass2Field.input.value = '';
+            showInlineStatus(statusBox, 'تم تحديث كلمة المرور بنجاح.', false);
+          })
+          .catch(function (err) {
+            updatePassBtn.disabled = false;
+            showInlineStatus(
+              statusBox,
+              window.GRANTS_FIREBASE.formatAuthErrorArabic(err),
+              true
+            );
+          });
+      });
+    });
+
+    passBox.appendChild(makeFieldGroup('كلمة المرور الجديدة', myNewPass1Field.wrap));
+    passBox.appendChild(makeFieldGroup('تأكيد كلمة المرور الجديدة', myNewPass2Field.wrap));
+    passBox.appendChild(updatePassBtn);
+    card.appendChild(passBox);
+    return card;
+  }
+
   function buildSocialLinksEditorTab() {
     var card = el('div', 'admin-card');
-    card.appendChild(el('h3', 'admin-card-title', 'إدارة روابط صفحاتنا الرسمية ورابط الحاسبة المنفصل'));
+    card.appendChild(
+      el('h3', 'admin-card-title', 'إدارة روابط صفحاتنا الرسمية وخانة البوابة الرقمية ورابط الحاسبة')
+    );
     card.appendChild(
       el(
         'p',
         'field-hint',
-        'تحكم بخانة الرابط المنفصلة (حاسبة المعدل الأكاديمي لطلبة الجامعات الحكومية) التي تظهر فوق روابط الصفحات، وأضف روابط لجنة كلية الهندسة والتجمع الشبابي تشارك.'
+        'تحكم بالخانة المنفصلة للبوابة الرقمية للجنة كلية الهندسة أسفل التعليمات والشروط، وكذلك بخانة رابط حاسبة المعدل الأكاديمي وروابط صفحات لجنة كلية الهندسة والتجمع الشبابي تشارك.'
       )
     );
     var statusBox = el('div', 'admin-status is-hidden');
 
     var data = cloneCurrentData();
+
+    // تحكم كامل بخانة البوابة الرقمية للجنة كلية الهندسة (تظهر أسفل الشروط في الخانة المنفصلة)
+    var engPortalBox = el('div', 'editor-subbox');
+    engPortalBox.appendChild(
+      el('strong', '', 'خانة البوابة الرقمية للجنة كلية الهندسة (أسفل التعليمات والشروط)')
+    );
+
+    var engVisSel = el('select', 'field-control');
+    [
+      { value: 'show', label: 'إظهار خانة البوابة الرقمية في الموقع' },
+      { value: 'hide', label: 'إخفاء خانة البوابة الرقمية مؤقتاً' },
+    ].forEach(function (o) {
+      var op = document.createElement('option');
+      op.value = o.value;
+      op.textContent = o.label;
+      engVisSel.appendChild(op);
+    });
+    engVisSel.value = data.meta.showEngPortalLink === false ? 'hide' : 'show';
+
+    var engStyleSel = el('select', 'field-control');
+    [
+      { value: 'maroon_gold', label: 'بطاقة بارزة (عنابي وذهبي)' },
+      { value: 'cream_bordered', label: 'بطاقة هادئة بإطار عنابي' },
+      { value: 'compact_bar', label: 'شريط مضغوط مدمج' },
+    ].forEach(function (o) {
+      var op = document.createElement('option');
+      op.value = o.value;
+      op.textContent = o.label;
+      engStyleSel.appendChild(op);
+    });
+    engStyleSel.value = data.meta.engPortalStyle || 'maroon_gold';
+
+    var engTitleIn = el('input', 'field-control');
+    engTitleIn.type = 'text';
+    engTitleIn.value = data.meta.engPortalTitle || 'البوابة الرقمية للجنة كلية الهندسة';
+
+    var engSubIn = el('input', 'field-control');
+    engSubIn.type = 'text';
+    engSubIn.value =
+      data.meta.engPortalSubtitle ||
+      'دليل الخدمات والملفات والروابط الطلابية الشاملة لطلبة كلية الهندسة';
+
+    var engUrlIn = el('input', 'field-control');
+    engUrlIn.type = 'url';
+    engUrlIn.dir = 'ltr';
+    engUrlIn.placeholder = 'https://ourlink-lajneh2.vercel.app/';
+    engUrlIn.value = data.meta.engPortalUrl || 'https://ourlink-lajneh2.vercel.app/';
+
+    var engGrid = el('div', 'editor-grid');
+    engGrid.appendChild(makeFieldGroup('حالة وجود الخانة', engVisSel));
+    engGrid.appendChild(makeFieldGroup('طريقة عرض البطاقة', engStyleSel));
+    engGrid.appendChild(makeFieldGroup('النص الرئيسي للخانة', engTitleIn));
+    engGrid.appendChild(makeFieldGroup('النص التوضيحي تحت العنوان', engSubIn));
+    engGrid.appendChild(
+      makeFieldGroup(
+        'رابط البوابة الرقمية',
+        engUrlIn,
+        'يمكنك تعديل الرابط في أي وقت وسيتم فتحه في تبويب آمن عند النقر.'
+      )
+    );
+    engPortalBox.appendChild(engGrid);
+    card.appendChild(engPortalBox);
 
     var featuredBox = el('div', 'editor-subbox');
     featuredBox.appendChild(
@@ -2622,6 +2768,21 @@
     }
 
     function collectSocialLinksDraft() {
+      var cleanEngPortalUrl = '';
+      if (String(engUrlIn.value || '').trim()) {
+        cleanEngPortalUrl = normalizeSocialUrl(engUrlIn.value);
+        if (!cleanEngPortalUrl) {
+          showInlineStatus(
+            statusBox,
+            'رابط البوابة الرقمية للجنة كلية الهندسة غير صالح (مثال: https://ourlink-lajneh2.vercel.app/).',
+            true
+          );
+          return null;
+        }
+      } else {
+        cleanEngPortalUrl = 'https://ourlink-lajneh2.vercel.app/';
+      }
+
       var cleanFeaturedUrl = '';
       if (String(featuredUrlIn.value || '').trim()) {
         cleanFeaturedUrl = normalizeSocialUrl(featuredUrlIn.value);
@@ -2672,6 +2833,13 @@
       }
 
       var updated = cloneCurrentData();
+      updated.meta.showEngPortalLink = engVisSel.value !== 'hide';
+      updated.meta.engPortalStyle = engStyleSel.value || 'maroon_gold';
+      updated.meta.engPortalTitle =
+        engTitleIn.value.trim() || 'البوابة الرقمية للجنة كلية الهندسة';
+      updated.meta.engPortalSubtitle = engSubIn.value.trim();
+      updated.meta.engPortalUrl = cleanEngPortalUrl;
+
       updated.meta.showCalculatorLink = featuredVisSel.value !== 'hide';
       updated.meta.calculatorLinkTitle =
         featuredTitleIn.value.trim() || 'حاسبة المعدل الأكاديمي لطلبة الجامعات الحكومية';
@@ -2690,15 +2858,15 @@
       if (!draft) return;
       enterDraftPreviewMode(draft, {
         hasPendingEdits: true,
-        sectionName: 'روابط الصفحات',
+        sectionName: 'الروابط والبوابة الرقمية',
         statusBox: statusBox,
         onPublish: function () {
           return persistSuperAdminConfig(
             draft,
             statusBox,
-            'تم حفظ روابط الصفحات والرابط المنفصل ونشرها في الموقع مع حفظ نسخة احتياطية فورية.',
+            'تم حفظ روابط الصفحات وخانة البوابة الرقمية ونشرها في الموقع مع حفظ نسخة احتياطية فورية.',
             'روابط الصفحات',
-            'تحديث روابط الصفحات والرابط المنفصل (العدد: ' + draft.socialLinks.length + ')'
+            'تحديث روابط الصفحات وخانة البوابة الرقمية (العدد: ' + draft.socialLinks.length + ')'
           );
         },
       });
@@ -2710,13 +2878,20 @@
       var updated = collectSocialLinksDraft();
       if (!updated) return;
 
-      persistSuperAdminConfig(
-        updated,
-        statusBox,
-        'تم حفظ روابط الصفحات والرابط المنفصل ونشرها في الموقع مع حفظ نسخة احتياطية فورية.',
-        'روابط الصفحات',
-        'تحديث روابط الصفحات والرابط المنفصل (العدد: ' + updated.socialLinks.length + ')'
-      ).catch(function () {});
+      askActionConfirmation(
+        'هل أنت متأكد من حفظ روابط الصفحات وإعدادات البوابة الرقمية وتعميمها على الموقع؟',
+        'سيظهر التعديل فوراً لجميع الطلبة والزوار.',
+        false
+      ).then(function (ok) {
+        if (!ok) return;
+        persistSuperAdminConfig(
+          updated,
+          statusBox,
+          'تم حفظ روابط الصفحات وخانة البوابة الرقمية ونشرها في الموقع مع حفظ نسخة احتياطية فورية.',
+          'روابط الصفحات',
+          'تحديث روابط الصفحات وخانة البوابة الرقمية (العدد: ' + updated.socialLinks.length + ')'
+        ).catch(function () {});
+      });
     });
 
     actions.appendChild(addBtn);
@@ -2746,9 +2921,17 @@
       'block-aid',
       'block-humanitarian',
     ];
+    var defaultSectionOrder = [
+      'disclaimer',
+      'calculator',
+      'eligibility',
+      'eng_portal',
+      'contact_us',
+      'social_links',
+    ];
     var layoutState = Object.assign(
       {
-        sectionOrder: ['disclaimer', 'calculator', 'eligibility', 'contact_us', 'social_links'],
+        sectionOrder: defaultSectionOrder.slice(),
         hiddenSections: [],
         calculatorSideOrder: 'form_first',
         questionOrder: defaultQOrder.slice(),
@@ -2761,11 +2944,11 @@
     );
 
     if (!Array.isArray(layoutState.sectionOrder) || !layoutState.sectionOrder.length) {
-      layoutState.sectionOrder = ['disclaimer', 'calculator', 'eligibility', 'contact_us', 'social_links'];
+      layoutState.sectionOrder = defaultSectionOrder.slice();
     } else {
       layoutState.sectionOrder = layoutState.sectionOrder.slice();
     }
-    ['disclaimer', 'calculator', 'eligibility', 'contact_us', 'social_links'].forEach(function (id) {
+    defaultSectionOrder.forEach(function (id) {
       if (layoutState.sectionOrder.indexOf(id) === -1) layoutState.sectionOrder.push(id);
     });
 
@@ -2784,6 +2967,7 @@
       disclaimer: 'صندوق التنويه العلوي (هذا موقع غير رسمي)',
       calculator: 'الحاسبة ولوحة تفاصيل النقاط',
       eligibility: 'قسم شروط أهلية الطالب',
+      eng_portal: 'خانة البوابة الرقمية للجنة كلية الهندسة',
       contact_us: 'قسم مراسلتنا عبر البريد الإلكتروني',
       social_links: 'قسم روابط صفحاتنا الرسمية',
     };
@@ -3009,7 +3193,7 @@
     var resetOrderBtn = el('button', 'btn btn-secondary', 'استعادة الترتيب الافتراضي');
     resetOrderBtn.type = 'button';
     resetOrderBtn.addEventListener('click', function () {
-      layoutState.sectionOrder = ['disclaimer', 'calculator', 'eligibility', 'contact_us', 'social_links'];
+      layoutState.sectionOrder = defaultSectionOrder.slice();
       layoutState.hiddenSections = [];
       layoutState.questionOrder = defaultQOrder.slice();
       sideSelect.value = 'form_first';
@@ -3061,13 +3245,20 @@
     var saveLayoutBtn = el('button', 'btn btn-primary', 'حفظ وتطبيق ترتيب وتخطيط الموقع');
     saveLayoutBtn.type = 'button';
     saveLayoutBtn.addEventListener('click', function () {
-      persistSuperAdminConfig(
-        collectLayoutDraft(),
-        statusBox,
-        'تم حفظ ترتيب وتخطيط الموقع وتطبيقه فوراً.',
-        'ترتيب وتخطيط الموقع',
-        'تعديل ترتيب أقسام وأسئلة ومظهر الموقع من بوابة المالك المخفية'
-      ).catch(function () {});
+      askActionConfirmation(
+        'هل أنت متأكد من حفظ وتطبيق ترتيب وتخطيط الموقع الجديد؟',
+        'سيظهر الترتيب والتنسيق الجديد لجميع الزوار فوراً.',
+        false
+      ).then(function (ok) {
+        if (!ok) return;
+        persistSuperAdminConfig(
+          collectLayoutDraft(),
+          statusBox,
+          'تم حفظ ترتيب وتخطيط الموقع وتطبيقه فوراً.',
+          'ترتيب وتخطيط الموقع',
+          'تعديل ترتيب أقسام وأسئلة ومظهر الموقع من بوابة المالك المخفية'
+        ).catch(function () {});
+      });
     });
 
     layoutActions.appendChild(resetOrderBtn);
@@ -3176,13 +3367,20 @@
     saveEmailBtn.addEventListener('click', function () {
       var draft = collectContactDraft();
       if (!draft) return;
-      persistSuperAdminConfig(
-        draft,
-        statusBox,
-        'تم حفظ إعدادات البريد الإلكتروني وتعميمها بنجاح.',
-        'إعدادات البريد والتواصل',
-        'تحديث بريد استقبال الرسائل: ' + (draft.meta.contactEmail || 'غير محدد')
-      ).catch(function () {});
+      askActionConfirmation(
+        'هل أنت متأكد من حفظ وتحديث إعدادات البريد الإلكتروني المستقبِل للرسائل؟',
+        'ستُرسل رسائل الزوار إلى البريد المحدد مع وسم التمييز الجديد.',
+        false
+      ).then(function (ok) {
+        if (!ok) return;
+        persistSuperAdminConfig(
+          draft,
+          statusBox,
+          'تم حفظ إعدادات البريد الإلكتروني وتعميمها بنجاح.',
+          'إعدادات البريد والتواصل',
+          'تحديث بريد استقبال الرسائل: ' + (draft.meta.contactEmail || 'غير محدد')
+        ).catch(function () {});
+      });
     });
 
     var testEmailBtn = el('button', 'btn btn-gold', 'إرسال رسالة تجريبية للبريد الآن');
@@ -3378,13 +3576,20 @@
             var delMsgBtn = el('button', 'btn btn-danger btn-compact', 'حذف');
             delMsgBtn.type = 'button';
             delMsgBtn.addEventListener('click', function () {
-              delMsgBtn.disabled = true;
-              window.GRANTS_FIREBASE.deleteContactMessage(m.msgId)
-                .then(loadInboxMessages)
-                .catch(function (err) {
-                  delMsgBtn.disabled = false;
-                  showInlineStatus(statusBox, formatFriendlySaveError(err), true);
-                });
+              askActionConfirmation(
+                'هل أنت متأكد من حذف هذه الرسالة من صندوق الوارد؟',
+                'سيتم مسح الرسالة نهائياً ولا يمكن التراجع عن حذفها.',
+                true
+              ).then(function (ok) {
+                if (!ok) return;
+                delMsgBtn.disabled = true;
+                window.GRANTS_FIREBASE.deleteContactMessage(m.msgId)
+                  .then(loadInboxMessages)
+                  .catch(function (err) {
+                    delMsgBtn.disabled = false;
+                    showInlineStatus(statusBox, formatFriendlySaveError(err), true);
+                  });
+              });
             });
             rowBtns.appendChild(delMsgBtn);
             item.appendChild(rowBtns);
@@ -3454,34 +3659,38 @@
           );
           toggleFreezeBtn.type = 'button';
           toggleFreezeBtn.addEventListener('click', function () {
-            toggleFreezeBtn.disabled = true;
             var nextFreeze = !st.freezeSuperAdmins;
-            window.GRANTS_FIREBASE.saveEmergencyState({
-              freezeSuperAdmins: nextFreeze,
-              siteMaintenanceMode: st.siteMaintenanceMode,
-              maintenanceMessage: st.maintenanceMessage,
-            })
-              .then(function () {
-                logAdminAction(
-                  'emergency_freeze',
-                  'التحكم الطارئ',
-                  nextFreeze
-                    ? 'تفعيل التجميد الطارئ لجميع حسابات الأدمن والسوبر أدمن'
-                    : 'إلغاء التجميد الطارئ وإعادة تفعيل لوحة الإدارة'
-                );
-                showInlineStatus(
-                  statusBox,
-                  nextFreeze
-                    ? 'تم تجميد جميع حسابات الأدمن والسوبر أدمن فوراً.'
-                    : 'تم إلغاء التجميد وإعادة تفعيل الصلاحيات.',
-                  false
-                );
-                renderEmergencyControls();
+            askActionConfirmation(
+              nextFreeze
+                ? 'هل أنت متأكد من تجميد جميع حسابات الأدمن والسوبر أدمن فوراً؟'
+                : 'هل أنت متأكد من إلغاء التجميد وإعادة تشغيل لوحة السوبر أدمن والأدمن؟',
+              nextFreeze
+                ? 'سيُمنع جميع المشرفين فوراً من الدخول أو تعديل البيانات حتى تلغي التجميد.'
+                : 'سيتمكن المشرفون المفعّلون من استخدام لوحة الإدارة من جديد.',
+              nextFreeze
+            ).then(function (ok) {
+              if (!ok) return;
+              toggleFreezeBtn.disabled = true;
+              window.GRANTS_FIREBASE.saveEmergencyState({
+                freezeSuperAdmins: nextFreeze,
+                siteMaintenanceMode: st.siteMaintenanceMode,
+                maintenanceMessage: st.maintenanceMessage,
               })
-              .catch(function (err) {
-                toggleFreezeBtn.disabled = false;
-                showInlineStatus(statusBox, 'تعذر تحديث الحالة: ' + (err.message || ''), true);
-              });
+                .then(function () {
+                  showInlineStatus(
+                    statusBox,
+                    nextFreeze
+                      ? 'تم تجميد جميع حسابات الأدمن والسوبر أدمن فوراً.'
+                      : 'تم إلغاء التجميد وإعادة تفعيل الصلاحيات.',
+                    false
+                  );
+                  renderEmergencyControls();
+                })
+                .catch(function (err) {
+                  toggleFreezeBtn.disabled = false;
+                  showInlineStatus(statusBox, 'تعذر تحديث الحالة: ' + (err.message || ''), true);
+                });
+            });
           });
           freezeBox.appendChild(toggleFreezeBtn);
           controlsBody.appendChild(freezeBox);
@@ -3505,27 +3714,33 @@
           );
           killSessionsBtn.type = 'button';
           killSessionsBtn.addEventListener('click', function () {
-            killSessionsBtn.disabled = true;
-            window.GRANTS_FIREBASE.revokeAllStaffSessionsAndWipePasswords({
-              wipePasswords: false,
-              alsoFreeze: false,
-            })
-              .then(function (res) {
-                killSessionsBtn.disabled = false;
-                showInlineStatus(
-                  statusBox,
-                  'تم إيقاف جميع الجلسات النشطة فوراً (' + (res ? res.affectedCount : 0) + ' حساب) دون حذف أي مستخدم.',
-                  false
-                );
-                renderEmergencyControls();
+            askActionConfirmation(
+              'هل أنت متأكد من إيقاف جميع الجلسات النشطة لجميع الأدمن والسوبر أدمن فوراً؟',
+              'سيتم تسجيل خروج الجميع من لوحة الإدارة دون حذف أي حساب.',
+              true
+            ).then(function (ok) {
+              if (!ok) return;
+              killSessionsBtn.disabled = true;
+              window.GRANTS_FIREBASE.revokeAllStaffSessionsAndWipePasswords({
+                wipePasswords: false,
+                alsoFreeze: false,
               })
-              .catch(function (err) {
-                killSessionsBtn.disabled = false;
-                showInlineStatus(statusBox, 'تعذر الإيقاف: ' + (err.message || ''), true);
-              });
+                .then(function (res) {
+                  killSessionsBtn.disabled = false;
+                  showInlineStatus(
+                    statusBox,
+                    'تم إيقاف جميع الجلسات النشطة فوراً (' + (res ? res.affectedCount : 0) + ' حساب) دون حذف أي مستخدم.',
+                    false
+                  );
+                  renderEmergencyControls();
+                })
+                .catch(function (err) {
+                  killSessionsBtn.disabled = false;
+                  showInlineStatus(statusBox, 'تعذر الإيقاف: ' + (err.message || ''), true);
+                });
+            });
           });
 
-          var wipeConfirmPending = false;
           var wipeAllPassBtn = el(
             'button',
             'btn btn-danger',
@@ -3533,30 +3748,30 @@
           );
           wipeAllPassBtn.type = 'button';
           wipeAllPassBtn.addEventListener('click', function () {
-            if (!wipeConfirmPending) {
-              wipeConfirmPending = true;
-              wipeAllPassBtn.textContent = 'اضغط مرة أخرى لتأكيد إيقاف الجلسات وشطب كلمات المرور';
-              return;
-            }
-            wipeAllPassBtn.disabled = true;
-            window.GRANTS_FIREBASE.revokeAllStaffSessionsAndWipePasswords({
-              wipePasswords: true,
-              alsoFreeze: false,
-            })
-              .then(function (res) {
-                showInlineStatus(
-                  statusBox,
-                  'تم إيقاف كل الجلسات وشطب صلاحية كلمات مرور (' + (res ? res.affectedCount : 0) + ') حساب مع بقاء الحسابات دون حذف.',
-                  false
-                );
-                renderEmergencyControls();
+            askActionConfirmation(
+              'هل أنت متأكد من إيقاف كل الجلسات وشطب صلاحية كلمات مرور جميع المشرفين؟',
+              'لن يتمكن أي أدمن أو سوبر أدمن من الدخول حتى تعيد تفعيل حسابه يدوياً.',
+              true
+            ).then(function (ok) {
+              if (!ok) return;
+              wipeAllPassBtn.disabled = true;
+              window.GRANTS_FIREBASE.revokeAllStaffSessionsAndWipePasswords({
+                wipePasswords: true,
+                alsoFreeze: false,
               })
-              .catch(function (err) {
-                wipeAllPassBtn.disabled = false;
-                wipeConfirmPending = false;
-                wipeAllPassBtn.textContent = 'إيقاف كل الجلسات + شطب كلمات مرور الجميع';
-                showInlineStatus(statusBox, 'تعذر التنفيذ: ' + (err.message || ''), true);
-              });
+                .then(function (res) {
+                  showInlineStatus(
+                    statusBox,
+                    'تم إيقاف كل الجلسات وشطب صلاحية كلمات مرور (' + (res ? res.affectedCount : 0) + ') حساب مع بقاء الحسابات دون حذف.',
+                    false
+                  );
+                  renderEmergencyControls();
+                })
+                .catch(function (err) {
+                  wipeAllPassBtn.disabled = false;
+                  showInlineStatus(statusBox, 'تعذر التنفيذ: ' + (err.message || ''), true);
+                });
+            });
           });
 
           sessionWipeActions.appendChild(killSessionsBtn);
@@ -3587,38 +3802,44 @@
           );
           toggleMaintBtn.type = 'button';
           toggleMaintBtn.addEventListener('click', function () {
-            toggleMaintBtn.disabled = true;
             var nextMaint = !st.siteMaintenanceMode;
             var nextMsg =
               msgIn.value.trim() || 'الموقع قيد الصيانة الطارئة حالياً، يرجى العودة لاحقاً.';
-            window.GRANTS_FIREBASE.saveEmergencyState({
-              freezeSuperAdmins: st.freezeSuperAdmins,
-              siteMaintenanceMode: nextMaint,
-              maintenanceMessage: nextMsg,
-            })
-              .then(function () {
-                if (typeof window.APPLY_MAINTENANCE_STATE === 'function') {
-                  window.APPLY_MAINTENANCE_STATE({
-                    siteMaintenanceMode: nextMaint,
-                    maintenanceMessage: nextMsg,
-                  });
-                }
-                logAdminAction(
-                  'emergency_maintenance',
-                  'التحكم الطارئ',
-                  nextMaint ? 'تفعيل وضع الصيانة الطارئة للموقع' : 'إعادة تشغيل الموقع العام للطلاب'
-                );
-                showInlineStatus(
-                  statusBox,
-                  nextMaint ? 'تم تفعيل وضع الصيانة المؤقت.' : 'تمت إعادة تشغيل الموقع للطلاب.',
-                  false
-                );
-                renderEmergencyControls();
+            askActionConfirmation(
+              nextMaint
+                ? 'هل أنت متأكد من تفعيل وضع الصيانة وإيقاف الحاسبة مؤقتاً للطلبة؟'
+                : 'هل أنت متأكد من إنهاء وضع الصيانة وإعادة تشغيل الحاسبة للطلبة؟',
+              nextMaint
+                ? 'ستظهر رسالة الصيانة المحددة للزوار بدلاً من الحاسبة.'
+                : 'ستعود الحاسبة والروابط للعمل فوراً لجميع الزوار.',
+              nextMaint
+            ).then(function (ok) {
+              if (!ok) return;
+              toggleMaintBtn.disabled = true;
+              window.GRANTS_FIREBASE.saveEmergencyState({
+                freezeSuperAdmins: st.freezeSuperAdmins,
+                siteMaintenanceMode: nextMaint,
+                maintenanceMessage: nextMsg,
               })
-              .catch(function (err) {
-                toggleMaintBtn.disabled = false;
-                showInlineStatus(statusBox, 'تعذر التحديث: ' + (err.message || ''), true);
-              });
+                .then(function () {
+                  if (typeof window.APPLY_MAINTENANCE_STATE === 'function') {
+                    window.APPLY_MAINTENANCE_STATE({
+                      siteMaintenanceMode: nextMaint,
+                      maintenanceMessage: nextMsg,
+                    });
+                  }
+                  showInlineStatus(
+                    statusBox,
+                    nextMaint ? 'تم تفعيل وضع الصيانة المؤقت.' : 'تمت إعادة تشغيل الموقع للطلاب.',
+                    false
+                  );
+                  renderEmergencyControls();
+                })
+                .catch(function (err) {
+                  toggleMaintBtn.disabled = false;
+                  showInlineStatus(statusBox, 'تعذر التحديث: ' + (err.message || ''), true);
+                });
+            });
           });
           maintActions.appendChild(toggleMaintBtn);
           maintBox.appendChild(maintActions);
@@ -3635,22 +3856,29 @@
           var manualSnapBtn = el('button', 'btn btn-primary', 'حفظ نسخة احتياطية يدوية الآن');
           manualSnapBtn.type = 'button';
           manualSnapBtn.addEventListener('click', function () {
-            manualSnapBtn.disabled = true;
             var note = snapNoteIn.value.trim() || 'نسخة طوارئ يدوية محفوظة بواسطة المالك';
-            window.GRANTS_FIREBASE.saveManualEmergencySnapshot(window.GRANTS_CALCULATOR_DATA, note)
-              .then(function () {
-                manualSnapBtn.disabled = false;
-                snapNoteIn.value = '';
-                showInlineStatus(
-                  statusBox,
-                  'تم حفظ النسخة الاحتياطية الكاملة في قاعدة البيانات بنجاح.',
-                  false
-                );
-              })
-              .catch(function (err) {
-                manualSnapBtn.disabled = false;
-                showInlineStatus(statusBox, 'تعذر الحفظ: ' + (err.message || ''), true);
-              });
+            askActionConfirmation(
+              'هل أنت متأكد من حفظ نسخة احتياطية يدوية كاملة من حالة الموقع الحالية؟',
+              'ستُحفظ هذه النسخة في قاعدة البيانات ويمكنك استرجاعها من تبويب النسخة المعتمدة والنسخ.',
+              false
+            ).then(function (ok) {
+              if (!ok) return;
+              manualSnapBtn.disabled = true;
+              window.GRANTS_FIREBASE.saveManualEmergencySnapshot(window.GRANTS_CALCULATOR_DATA, note)
+                .then(function () {
+                  manualSnapBtn.disabled = false;
+                  snapNoteIn.value = '';
+                  showInlineStatus(
+                    statusBox,
+                    'تم حفظ النسخة الاحتياطية الكاملة في قاعدة البيانات بنجاح.',
+                    false
+                  );
+                })
+                .catch(function (err) {
+                  manualSnapBtn.disabled = false;
+                  showInlineStatus(statusBox, 'تعذر الحفظ: ' + (err.message || ''), true);
+                });
+            });
           });
 
           var downloadJsonBtn = el('button', 'btn btn-gold', 'تنزيل نسخة احتياطية كاملة (JSON)');
@@ -3710,30 +3938,35 @@
               showInlineStatus(statusBox, 'كلمتا المرور الجديدتان غير متطابقتين.', true);
               return;
             }
-            changeRootPassBtn.disabled = true;
-            window.GRANTS_FIREBASE.reauthenticateCurrentUser(curPw)
-              .then(function () {
-                return window.GRANTS_FIREBASE.changeMyPassword(nw1);
-              })
-              .then(function () {
-                changeRootPassBtn.disabled = false;
-                rootCurPassField.input.value = '';
-                rootNewPass1Field.input.value = '';
-                rootNewPass2Field.input.value = '';
-                logAdminAction('password_change', 'حساب المالك', 'تم تحديث كلمة مرور المالك المخفي بنجاح');
-                showInlineStatus(statusBox, 'تم تحديث كلمة مرور المالك المخفي بنجاح.', false);
-              })
-              .catch(function (err) {
-                changeRootPassBtn.disabled = false;
-                showInlineStatus(
-                  statusBox,
-                  window.GRANTS_FIREBASE.formatAuthErrorArabic(err),
-                  true
-                );
-              });
+            askActionConfirmation(
+              'هل أنت متأكد من تغيير كلمة مرور حساب المالك المخفي؟',
+              'ستحتاج إلى إدخال كلمة المرور الجديدة عند الدخول لبوابة المالك لاحقاً.',
+              false
+            ).then(function (ok) {
+              if (!ok) return;
+              changeRootPassBtn.disabled = true;
+              window.GRANTS_FIREBASE.reauthenticateCurrentUser(curPw)
+                .then(function () {
+                  return window.GRANTS_FIREBASE.changeMyPassword(nw1);
+                })
+                .then(function () {
+                  changeRootPassBtn.disabled = false;
+                  rootCurPassField.input.value = '';
+                  rootNewPass1Field.input.value = '';
+                  rootNewPass2Field.input.value = '';
+                  showInlineStatus(statusBox, 'تم تحديث كلمة مرور المالك المخفي بنجاح.', false);
+                })
+                .catch(function (err) {
+                  changeRootPassBtn.disabled = false;
+                  showInlineStatus(
+                    statusBox,
+                    window.GRANTS_FIREBASE.formatAuthErrorArabic(err),
+                    true
+                  );
+                });
+            });
           });
 
-          var resetSlotConfirm = false;
           var resetRootSlotBtn = el(
             'button',
             'btn btn-danger',
@@ -3741,27 +3974,27 @@
           );
           resetRootSlotBtn.type = 'button';
           resetRootSlotBtn.addEventListener('click', function () {
-            if (!resetSlotConfirm) {
-              resetSlotConfirm = true;
-              resetRootSlotBtn.textContent = 'اضغط مرة أخرى لتأكيد حذف دخول المالك وإعادة التهيئة';
-              return;
-            }
-            resetRootSlotBtn.disabled = true;
-            window.GRANTS_FIREBASE.resetRootAccountSlot()
-              .then(function () {
-                isRootBootstrapped = false;
-                rootBootstrapChecked = true;
-                currentUser = null;
-                currentRole = null;
-                currentUsername = '';
-                renderPortalView();
-              })
-              .catch(function (err) {
-                resetRootSlotBtn.disabled = false;
-                resetSlotConfirm = false;
-                resetRootSlotBtn.textContent = 'حذف بيانات الدخول الحالية لإعادة ضبط حساب المالك';
-                showInlineStatus(statusBox, 'تعذر إعادة الضبط: ' + formatFriendlySaveError(err), true);
-              });
+            askActionConfirmation(
+              'هل أنت متأكد من حذف بيانات الدخول الحالية لحساب المالك المخفي وإعادة التهيئة؟',
+              'سيتم تسجيل خروجك فوراً وتظهر شاشة إنشاء اسم وكلمة مرور جديدة لبوابة المالك.',
+              true
+            ).then(function (ok) {
+              if (!ok) return;
+              resetRootSlotBtn.disabled = true;
+              window.GRANTS_FIREBASE.resetRootAccountSlot()
+                .then(function () {
+                  isRootBootstrapped = false;
+                  rootBootstrapChecked = true;
+                  currentUser = null;
+                  currentRole = null;
+                  currentUsername = '';
+                  renderPortalView();
+                })
+                .catch(function (err) {
+                  resetRootSlotBtn.disabled = false;
+                  showInlineStatus(statusBox, 'تعذر إعادة الضبط: ' + formatFriendlySaveError(err), true);
+                });
+            });
           });
 
           rootAccActions.appendChild(changeRootPassBtn);
@@ -3781,424 +4014,515 @@
     return wrap;
   }
 
-  function buildAuditAndSnapshotsTab() {
+  function parseSnapshotMillis(snap) {
+    if (snap && typeof snap.createdAtMs === 'number' && !Number.isNaN(snap.createdAtMs)) {
+      return snap.createdAtMs;
+    }
+    if (snap && snap.createdAtIso) {
+      var parsed = Date.parse(snap.createdAtIso);
+      if (!Number.isNaN(parsed)) return parsed;
+    }
+    return 0;
+  }
+
+  // تبويب السوبر أدمن: الاستعادة والتجربة السريعة لنسخ آخر 24 ساعة فقط (من يوم وجاي بس)
+  function buildSuperRecoveryTab() {
+    var wrap = el('div', 'admin-section');
+    var statusBox = el('div', 'admin-status is-hidden');
+
+    var introCard = el('div', 'admin-card');
+    introCard.appendChild(
+      el('h3', 'admin-card-title', 'النسخ المحفوظة واستعادة التعديلات (آخر 24 ساعة فقط)')
+    );
+    introCard.appendChild(
+      el(
+        'p',
+        'field-hint',
+        'تظهر هنا تلقائياً جميع النسخ المحفوظة قبل أي تعديل أو حذف خلال الـ 24 ساعة الأخيرة فقط، بحيث يمكنك تجربة أي نسخة ومعاينتها أو التراجع الفوري واستعادتها للموقع إذا حذفت أو عدّلت شيئاً بالخطأ.'
+      )
+    );
+
+    var topBar = el('div', 'admin-toolbar');
+    var refreshBtn = el('button', 'btn btn-secondary', 'تحديث نسخ آخر 24 ساعة');
+    refreshBtn.type = 'button';
+    var undoBtn = el('button', 'btn btn-gold is-hidden', 'تراجع سريع عن آخر تعديل أو حذف');
+    undoBtn.type = 'button';
+    topBar.appendChild(refreshBtn);
+    topBar.appendChild(undoBtn);
+    introCard.appendChild(topBar);
+    introCard.appendChild(statusBox);
+
+    var listBody = el('div', 'editor-list');
+    introCard.appendChild(listBody);
+    wrap.appendChild(introCard);
+
+    function loadRecent24hSnapshots() {
+      clearNode(listBody);
+      undoBtn.classList.add('is-hidden');
+      listBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل نسخ آخر 24 ساعة...'));
+
+      window.GRANTS_FIREBASE.fetchConfigSnapshots()
+        .then(function (allSnapshots) {
+          clearNode(listBody);
+          var cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+          var recentSnapshots = (allSnapshots || []).filter(function (s) {
+            var ms = parseSnapshotMillis(s);
+            return ms >= cutoffMs;
+          });
+
+          if (!recentSnapshots.length) {
+            listBody.appendChild(
+              el(
+                'p',
+                'field-hint',
+                'لا توجد نسخ محفوظة خلال آخر 24 ساعة. عند تنفيذ أي تعديل أو حذف هنا سيتم حفظ نسخة تلقائية تستطيع تجربتها واستعادتها خلال 24 ساعة.'
+              )
+            );
+            return;
+          }
+
+          var latestSnap = recentSnapshots[0];
+          undoBtn.classList.remove('is-hidden');
+          undoBtn.onclick = function () {
+            askActionConfirmation(
+              'هل أنت متأكد من التراجع السريع واستعادة آخر نسخة قبل التعديل؟',
+              'نسخة بتاريخ ' + formatTimestamp(latestSnap.createdAtIso) + (latestSnap.section ? ' (' + latestSnap.section + ')' : ''),
+              true
+            ).then(function (ok) {
+              if (!ok) return;
+              undoBtn.disabled = true;
+              persistSuperAdminConfig(
+                latestSnap.configData,
+                statusBox,
+                'تم التراجع واستعادة النسخة بنجاح وتعميمها على الموقع.',
+                'استعادة وتراجع',
+                'تراجع سريع عن آخر تعديل'
+              )
+                .then(function () {
+                  undoBtn.disabled = false;
+                  loadRecent24hSnapshots();
+                })
+                .catch(function () {
+                  undoBtn.disabled = false;
+                });
+            });
+          };
+
+          recentSnapshots.forEach(function (snap) {
+            var row = el('div', 'snapshot-row');
+            var info = el('div', 'snapshot-info');
+            var cfg = snap.configData || {};
+            var instCount = Array.isArray(cfg.institutions) ? cfg.institutions.length : 0;
+            var condCount = Array.isArray(cfg.eligibilityConditions)
+              ? cfg.eligibilityConditions.length
+              : 0;
+            var distCount = countAllDistricts(cfg.regions);
+
+            info.appendChild(
+              el(
+                'strong',
+                'audit-log-actor',
+                'نسخة ما قبل التعديل (' + (snap.section || 'تحديث') + ') — ' + formatTimestamp(snap.createdAtIso)
+              )
+            );
+            if (snap.summary) {
+              info.appendChild(el('span', 'audit-log-meta', snap.summary));
+            }
+            info.appendChild(
+              el(
+                'span',
+                'audit-log-meta tabular-nums',
+                'المؤسسات: ' + instCount + ' · الألوية: ' + distCount + ' · الشروط: ' + condCount
+              )
+            );
+
+            var btnsWrap = el('div', 'layout-order-controls');
+            var previewBtn = el('button', 'btn btn-gold btn-compact', 'عرض وتجربة');
+            previewBtn.type = 'button';
+            previewBtn.addEventListener('click', function () {
+              enterDraftPreviewMode(snap.configData, {
+                hasPendingEdits: true,
+                sectionName: 'معاينة نسخة (' + formatTimestamp(snap.createdAtIso) + ')',
+                statusBox: statusBox,
+                onPublish: function () {
+                  return persistSuperAdminConfig(
+                    snap.configData,
+                    statusBox,
+                    'تم اعتماد واستعادة هذه النسخة على الموقع بنجاح.',
+                    'استعادة نسخة (24 ساعة)',
+                    'استعادة نسخة بتاريخ ' + formatTimestamp(snap.createdAtIso)
+                  ).then(function () {
+                    loadRecent24hSnapshots();
+                  });
+                },
+              });
+            });
+
+            var restoreBtn = el('button', 'btn btn-primary btn-compact', 'استعادة للموقع');
+            restoreBtn.type = 'button';
+            restoreBtn.addEventListener('click', function () {
+              askActionConfirmation(
+                'هل أنت متأكد من استعادة هذه النسخة واعتمادها على الموقع؟',
+                'تاريخ النسخة: ' + formatTimestamp(snap.createdAtIso) + ' (' + (snap.section || '') + ')',
+                true
+              ).then(function (ok) {
+                if (!ok) return;
+                restoreBtn.disabled = true;
+                persistSuperAdminConfig(
+                  snap.configData,
+                  statusBox,
+                  'تم استرجاع النسخة وتطبيقها على الموقع بنجاح.',
+                  'استعادة نسخة (24 ساعة)',
+                  'استعادة نسخة بتاريخ ' + formatTimestamp(snap.createdAtIso)
+                )
+                  .then(function () {
+                    loadRecent24hSnapshots();
+                  })
+                  .catch(function () {
+                    restoreBtn.disabled = false;
+                  });
+              });
+            });
+
+            btnsWrap.appendChild(previewBtn);
+            btnsWrap.appendChild(restoreBtn);
+            row.appendChild(info);
+            row.appendChild(btnsWrap);
+            listBody.appendChild(row);
+          });
+        })
+        .catch(function (err) {
+          clearNode(listBody);
+          listBody.appendChild(
+            el('p', 'field-error', 'تعذر تحميل النسخ: ' + formatFriendlySaveError(err))
+          );
+        });
+    }
+
+    refreshBtn.addEventListener('click', loadRecent24hSnapshots);
+    loadRecent24hSnapshots();
+    return wrap;
+  }
+
+  // تبويب المالك المخفي: النسخة المعتمدة الأصلية + النسخ الاحتياطية الكاملة (بدون سجل دخول أو أجهزة أو آخر عمليات)
+  function buildCertifiedAndBackupsTab() {
     var wrap = el('div', 'admin-section');
     var statusBox = el('div', 'admin-status is-hidden');
 
     var toolbar = el('div', 'admin-toolbar');
-    var refreshBtn = el('button', 'btn btn-secondary', 'تحديث سجل التعديلات والنسخ');
+    var refreshBtn = el('button', 'btn btn-secondary', 'تحديث النسخة المعتمدة والنسخ الاحتياطية');
     refreshBtn.type = 'button';
     toolbar.appendChild(refreshBtn);
     wrap.appendChild(toolbar);
     wrap.appendChild(statusBox);
 
-    var isRoot = currentRole === 'root_admin';
-    var rootLogsCard = null;
-    var rootLogsBody = null;
-    if (isRoot) {
-      rootLogsCard = el('div', 'admin-card');
-      rootLogsCard.appendChild(el('h3', 'admin-card-title', 'سجل إجراءات المالك والطوارئ (سري)'));
-      rootLogsBody = el('div', 'audit-log-list');
-      rootLogsCard.appendChild(rootLogsBody);
-      wrap.appendChild(rootLogsCard);
-    }
-
-    var logsCard = el('div', 'admin-card');
-    logsCard.appendChild(el('h3', 'admin-card-title', 'سجل تعديلات الإدارة (من عدّل وماذا تم تعديله)'));
-    var logsBody = el('div', 'audit-log-list');
-    logsCard.appendChild(logsBody);
-
-    var accessCard = el('div', 'admin-card');
-    accessCard.appendChild(
-      el('h3', 'admin-card-title', 'سجل دخول بوابة الإدارة (الأدمن المسجّل ونوع جهازه)')
+    // البطاقة 1: النسخة المعتمدة الأصلية للموقع (تُعدّل وتُعتمد حصرياً من الأدمن المخفي)
+    var certifiedCard = el('div', 'admin-card');
+    certifiedCard.appendChild(
+      el('h3', 'admin-card-title', 'النسخة المعتمدة الأصلية للموقع (حصري للمالك المخفي)')
     );
-    accessCard.appendChild(
+    certifiedCard.appendChild(
       el(
         'p',
         'field-hint',
-        'يسجّل هذا الجدول عمليات الدخول الموثّقة لحسابات الأدمن والسوبر أدمن مع نوع الجهاز والمتصفح فقط (تمت إزالة التحقق بالموقع الجغرافي نهائياً).'
+        'اعتمد هنا هيئة الموقع الأصلية (النصوص، النقاط، المؤسسات، الألوية، الترتيب، البوابة الرقمية والروابط). مهما حصل من تعديلات لاحقاً من السوبر أدمن أو المالك، يمكنك دائماً تجربة النسخة المعتمدة أو إرجاع الموقع إليها فوراً.'
       )
     );
-    var accessToolbar = el('div', 'admin-toolbar');
-    var clearGeoLogsBtn = el('button', 'btn btn-danger btn-compact is-hidden', 'حذف سجلات الموقع القديمة');
-    clearGeoLogsBtn.type = 'button';
-    var clearAllAccessBtn = el('button', 'btn btn-secondary btn-compact', 'تنظيف كل سجل الأجهزة');
-    clearAllAccessBtn.type = 'button';
-    accessToolbar.appendChild(clearGeoLogsBtn);
-    accessToolbar.appendChild(clearAllAccessBtn);
-    accessCard.appendChild(accessToolbar);
-    var accessBody = el('div', 'audit-log-list');
-    accessCard.appendChild(accessBody);
+    var certifiedBody = el('div', 'editor-list');
+    certifiedCard.appendChild(certifiedBody);
+    wrap.appendChild(certifiedCard);
 
+    // البطاقة 2: حفظ نسخة احتياطية يدوية + تصدير JSON
     var snapshotsCard = el('div', 'admin-card');
     snapshotsCard.appendChild(
-      el('h3', 'admin-card-title', 'النسخ الاحتياطية المحفوظة (نسخة ما قبل كل تعديل + استعادة)')
+      el('h3', 'admin-card-title', 'النسخ الاحتياطية الكاملة للموقع (معاينة واستعادة)')
     );
     snapshotsCard.appendChild(
       el(
         'p',
         'field-hint',
-        'تُحفظ هنا نسخة كاملة مما قبل أي تعديل أو حذف أو استعادة ينفّذه السوبر أدمن أو المالك، وتتوفر إمكانية استعادة فورية لأي نسخة.'
+        'تُحفظ هنا كل النسخ الاحتياطية قبل أي تعديل أو حذف، مع إمكانية تجربتها أولاً أو استعادتها فوراً.'
       )
     );
     var snapManualToolbar = el('div', 'admin-toolbar');
-    var saveManualSnapBtn = el('button', 'btn btn-gold btn-compact', 'حفظ نسخة احتياطية يدوية للإعدادات الآن');
+    var saveManualSnapBtn = el('button', 'btn btn-gold btn-compact', 'حفظ نسخة احتياطية يدوية الآن');
     saveManualSnapBtn.type = 'button';
+    var downloadJsonBtn = el('button', 'btn btn-secondary btn-compact', 'تنزيل نسخة احتياطية (JSON)');
+    downloadJsonBtn.type = 'button';
     snapManualToolbar.appendChild(saveManualSnapBtn);
+    snapManualToolbar.appendChild(downloadJsonBtn);
     snapshotsCard.appendChild(snapManualToolbar);
     var snapshotsBody = el('div', 'editor-list');
     snapshotsCard.appendChild(snapshotsBody);
-
-    var analyticsBackupsCard = null;
-    var analyticsBackupsBody = null;
-    if (isRoot) {
-      analyticsBackupsCard = el('div', 'admin-card');
-      analyticsBackupsCard.appendChild(
-        el('h3', 'admin-card-title', 'النسخ الاحتياطية للتحليلات والإحصائيات (محفوظة عند التصفير)')
-      );
-      analyticsBackupsCard.appendChild(
-        el(
-          'p',
-          'field-hint',
-          'تُحفظ هنا تلقائياً نسخة كاملة من التحليلات وتفاصيلها وفترتها الزمنية قبل أي عملية مسح من السوبر أدمن، ويمكنك استرجاعها إلى التحليلات في أي وقت.'
-        )
-      );
-      analyticsBackupsBody = el('div', 'editor-list');
-      analyticsBackupsCard.appendChild(analyticsBackupsBody);
-      wrap.appendChild(analyticsBackupsCard);
-    }
-
-    wrap.appendChild(accessCard);
-    wrap.appendChild(logsCard);
     wrap.appendChild(snapshotsCard);
 
-    if (typeof window.GRANTS_FIREBASE.deleteAdminAccessLogs === 'function') {
-      clearGeoLogsBtn.addEventListener('click', function () {
-        clearGeoLogsBtn.disabled = true;
-        window.GRANTS_FIREBASE.deleteAdminAccessLogs('location_only')
-          .then(function (cnt) {
-            clearGeoLogsBtn.disabled = false;
-            showInlineStatus(
-              statusBox,
-              cnt > 0
-                ? 'تم حذف (' + cnt + ') من سجلات الموقع الجغرافي القديمة بنجاح.'
-                : 'لا توجد سجلات موقع قديمة لحذفها.',
-              false
-            );
-            loadAuditAndSnapshots();
-          })
-          .catch(function (err) {
-            clearGeoLogsBtn.disabled = false;
-            showInlineStatus(statusBox, 'تعذر الحذف: ' + formatFriendlySaveError(err), true);
-          });
-      });
+    // البطاقة 3: النسخ الاحتياطية للتحليلات والإحصائيات
+    var analyticsBackupsCard = el('div', 'admin-card');
+    analyticsBackupsCard.appendChild(
+      el('h3', 'admin-card-title', 'النسخ الاحتياطية للتحليلات والإحصائيات (محفوظة عند التصفير)')
+    );
+    analyticsBackupsCard.appendChild(
+      el(
+        'p',
+        'field-hint',
+        'تُحفظ هنا تلقائياً نسخة كاملة من التحليلات وتفاصيلها وفترتها الزمنية قبل أي عملية مسح، ويمكنك استرجاعها إلى التحليلات في أي وقت.'
+      )
+    );
+    var analyticsBackupsBody = el('div', 'editor-list');
+    analyticsBackupsCard.appendChild(analyticsBackupsBody);
+    wrap.appendChild(analyticsBackupsCard);
 
-      var confirmClearAccess = false;
-      clearAllAccessBtn.addEventListener('click', function () {
-        if (!confirmClearAccess) {
-          confirmClearAccess = true;
-          clearAllAccessBtn.textContent = 'اضغط مرة أخرى لتأكيد مسح سجل الأجهزة';
-          clearAllAccessBtn.className = 'btn btn-danger btn-compact';
-          return;
-        }
-        clearAllAccessBtn.disabled = true;
-        window.GRANTS_FIREBASE.deleteAdminAccessLogs('all')
-          .then(function (cnt) {
-            confirmClearAccess = false;
-            clearAllAccessBtn.disabled = false;
-            clearAllAccessBtn.className = 'btn btn-secondary btn-compact';
-            clearAllAccessBtn.textContent = 'تنظيف كل سجل الأجهزة';
-            showInlineStatus(statusBox, 'تم تنظيف (' + cnt + ') سجل دخول بنجاح.', false);
-            loadAuditAndSnapshots();
-          })
-          .catch(function (err) {
-            clearAllAccessBtn.disabled = false;
-            confirmClearAccess = false;
-            showInlineStatus(statusBox, 'تعذر المسح: ' + formatFriendlySaveError(err), true);
-          });
+    downloadJsonBtn.addEventListener('click', function () {
+      var blob = new Blob([JSON.stringify(window.GRANTS_CALCULATOR_DATA, null, 2)], {
+        type: 'application/json;charset=utf-8',
       });
-    }
-
-    saveManualSnapBtn.addEventListener('click', function () {
-      saveManualSnapBtn.disabled = true;
-      var currentCfg = cloneCurrentData();
-      window.GRANTS_CONFIG_STORE.saveOverrides(currentCfg, {
-        actionType: 'config_update',
-        section: 'نسخة يدوية قبل التعديل',
-        summary: 'نسخة احتياطية يدوية للإعدادات الحالية قبل إجراء تعديلات جديدة',
-        isRootActor: isRoot,
-      })
-        .then(function () {
-          saveManualSnapBtn.disabled = false;
-          showInlineStatus(statusBox, 'تم حفظ نسخة احتياطية كاملة للإعدادات بنجاح.', false);
-          loadAuditAndSnapshots();
-        })
-        .catch(function (err) {
-          saveManualSnapBtn.disabled = false;
-          showInlineStatus(statusBox, 'تعذر الحفظ: ' + formatFriendlySaveError(err), true);
-        });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'grants-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () {
+        URL.revokeObjectURL(url);
+      }, 500);
     });
 
-    function loadAuditAndSnapshots() {
-      clearNode(logsBody);
-      clearNode(accessBody);
+    saveManualSnapBtn.addEventListener('click', function () {
+      askActionConfirmation(
+        'هل أنت متأكد من حفظ نسخة احتياطية يدوية لإعدادات الموقع الحالية؟',
+        'تُضاف هذه النسخة لقائمة النسخ الاحتياطية الكاملة للمالك.',
+        false
+      ).then(function (ok) {
+        if (!ok) return;
+        saveManualSnapBtn.disabled = true;
+        var currentCfg = cloneCurrentData();
+        window.GRANTS_CONFIG_STORE.saveOverrides(currentCfg, {
+          actionType: 'config_update',
+          section: 'نسخة يدوية قبل التعديل',
+          summary: 'نسخة احتياطية يدوية للإعدادات الحالية',
+          isRootActor: true,
+        })
+          .then(function () {
+            saveManualSnapBtn.disabled = false;
+            showInlineStatus(statusBox, 'تم حفظ نسخة احتياطية كاملة للإعدادات بنجاح.', false);
+            loadCertifiedAndBackups();
+          })
+          .catch(function (err) {
+            saveManualSnapBtn.disabled = false;
+            showInlineStatus(statusBox, 'تعذر الحفظ: ' + formatFriendlySaveError(err), true);
+          });
+      });
+    });
+
+    function loadCertifiedAndBackups() {
+      clearNode(certifiedBody);
       clearNode(snapshotsBody);
-      logsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل سجل التعديلات...'));
-      accessBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل سجل الأجهزة...'));
+      clearNode(analyticsBackupsBody);
+      certifiedBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل النسخة المعتمدة...'));
       snapshotsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل النسخ الاحتياطية...'));
-      if (isRoot && rootLogsBody) {
-        clearNode(rootLogsBody);
-        rootLogsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل سجل الطوارئ...'));
-      }
-      if (isRoot && analyticsBackupsBody) {
-        clearNode(analyticsBackupsBody);
-        analyticsBackupsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل نسخ التحليلات المحفوظة...'));
-      }
+      analyticsBackupsBody.appendChild(el('p', 'field-hint', 'جارٍ تحميل نسخ التحليلات المحفوظة...'));
 
-      var promises = [
-        window.GRANTS_FIREBASE.fetchAdminAuditLogs(),
+      Promise.all([
+        typeof window.GRANTS_FIREBASE.loadCertifiedBaseline === 'function'
+          ? window.GRANTS_FIREBASE.loadCertifiedBaseline()
+          : Promise.resolve(null),
         window.GRANTS_FIREBASE.fetchConfigSnapshots(),
-        typeof window.GRANTS_FIREBASE.fetchAdminAccessLogs === 'function'
-          ? window.GRANTS_FIREBASE.fetchAdminAccessLogs()
+        typeof window.GRANTS_FIREBASE.fetchAnalyticsSnapshots === 'function'
+          ? window.GRANTS_FIREBASE.fetchAnalyticsSnapshots()
           : Promise.resolve([]),
-      ];
-      if (isRoot) {
-        promises.push(
-          typeof window.GRANTS_FIREBASE.fetchRootAuditLogs === 'function'
-            ? window.GRANTS_FIREBASE.fetchRootAuditLogs()
-            : Promise.resolve([])
-        );
-        promises.push(
-          typeof window.GRANTS_FIREBASE.fetchAnalyticsSnapshots === 'function'
-            ? window.GRANTS_FIREBASE.fetchAnalyticsSnapshots()
-            : Promise.resolve([])
-        );
-      }
-
-      Promise.all(promises)
+      ])
         .then(function (results) {
-          var logs = results[0] || [];
+          var baseline = results[0] || null;
           var snapshots = results[1] || [];
-          var accessLogs = results[2] || [];
-          var rootLogs = results[3] || [];
-          var analyticsSnapshots = results[4] || [];
+          var analyticsSnapshots = results[2] || [];
 
-          if (isRoot && rootLogsBody) {
-            clearNode(rootLogsBody);
-            if (!rootLogs.length) {
-              rootLogsBody.appendChild(el('p', 'field-hint', 'لا توجد إجراءات طوارئ مسجلة بعد.'));
-            } else {
-              rootLogs.forEach(function (entry) {
-                var item = el('div', 'audit-log-item');
-                var top = el('div', 'audit-log-top');
-                top.appendChild(
-                  el('span', 'audit-log-actor', 'بوابة الطوارئ · القسم: ' + (entry.section || ''))
-                );
-                top.appendChild(
-                  el('span', 'audit-log-meta tabular-nums', formatTimestamp(entry.createdAtIso))
-                );
-                item.appendChild(top);
-                item.appendChild(el('p', 'audit-log-summary', entry.summary || ''));
-                rootLogsBody.appendChild(item);
-              });
-            }
+          // 1) عرض النسخة المعتمدة الأصلية + خيارات التجربة والاستعادة والاعتماد الدائم
+          clearNode(certifiedBody);
+          var baseBox = el('div', 'editor-subbox');
+          if (baseline && baseline.configData) {
+            var bCfg = baseline.configData;
+            var bInst = Array.isArray(bCfg.institutions) ? bCfg.institutions.length : 0;
+            var bCond = Array.isArray(bCfg.eligibilityConditions)
+              ? bCfg.eligibilityConditions.length
+              : 0;
+            var bDist = countAllDistricts(bCfg.regions);
+
+            baseBox.appendChild(
+              el(
+                'strong',
+                'audit-log-actor',
+                'الحالة: توجد نسخة معتمدة محفوظة (آخر اعتماد: ' +
+                  formatTimestamp(baseline.updatedAtIso || baseline.createdAtIso) +
+                  ')'
+              )
+            );
+            baseBox.appendChild(
+              el(
+                'p',
+                'audit-log-meta tabular-nums',
+                (baseline.note ? 'الملاحظة: ' + baseline.note + ' · ' : '') +
+                  'المؤسسات: ' +
+                  bInst +
+                  ' · الألوية: ' +
+                  bDist +
+                  ' · الشروط: ' +
+                  bCond
+              )
+            );
+          } else {
+            baseBox.appendChild(
+              el('strong', 'audit-log-actor', 'لم يتم اعتماد نسخة أصلية بعد')
+            );
+            baseBox.appendChild(
+              el(
+                'p',
+                'field-hint',
+                'اضغط «اعتماد الهيئة الحالية كنسخة معتمدة» أدناه لحفظ شكل وإعدادات الموقع الحالية كمرجع أصلي ثابت لا يتأثر بتعديلات السوبر أدمن.'
+              )
+            );
           }
 
-          if (isRoot && analyticsBackupsBody) {
-            clearNode(analyticsBackupsBody);
-            if (!analyticsSnapshots.length) {
-              analyticsBackupsBody.appendChild(
-                el('p', 'field-hint', 'لا توجد نسخ احتياطية للتحليلات محفوظة حتى الآن.')
-              );
-            } else {
-              analyticsSnapshots.forEach(function (asnap) {
-                var row = el('div', 'snapshot-row');
-                var info = el('div', 'snapshot-info');
-                var sm = asnap.summary || {};
-                var topGov = sortedEntries(sm.byGovernorate || {}, 2)
-                  .map(function (g) {
-                    return g.label + ' (' + g.count + ')';
-                  })
-                  .join('، ');
-                var topInst = sortedEntries(sm.byInstitution || {}, 2)
-                  .map(function (i) {
-                    return i.label + ' (' + i.count + ')';
-                  })
-                  .join('، ');
+          var baseNoteIn = el('input', 'field-control');
+          baseNoteIn.type = 'text';
+          baseNoteIn.placeholder =
+            'ملاحظة اختيارية عند التحديث (مثال: الهيئة المعتمدة لبداية الفصل الأول)';
+          baseBox.appendChild(
+            makeFieldGroup('ملاحظة تحديث النسخة المعتمدة (اختياري)', baseNoteIn)
+          );
 
-                info.appendChild(
-                  el(
-                    'strong',
-                    'audit-log-actor',
-                    (asnap.reason || 'نسخة تحليلات') + ' — ' + formatTimestamp(asnap.createdAtIso)
-                  )
-                );
-                info.appendChild(
-                  el(
-                    'span',
-                    'audit-log-meta tabular-nums',
-                    'الفترة: ' +
-                      formatTimestamp(asnap.periodStartIso) +
-                      ' ← ' +
-                      formatTimestamp(asnap.periodEndIso) +
-                      ' · بواسطة: ' +
-                      (asnap.actorUsername === 'system_backup' ? 'المالك' : asnap.actorUsername || '')
-                  )
-                );
-                info.appendChild(
-                  el(
-                    'span',
-                    'audit-log-meta tabular-nums',
-                    'الزيارات: ' +
-                      (sm.totalVisits || 0) +
-                      ' · العمليات الناجحة: ' +
-                      (sm.successfulCalculations || 0) +
-                      ' · الأحداث القابلة للاستعادة: ' +
-                      (asnap.eventCount || 0)
-                  )
-                );
-                if (topGov || topInst) {
-                  info.appendChild(
-                    el(
-                      'span',
-                      'audit-log-meta',
-                      (topInst ? 'أبرز المؤسسات: ' + topInst : '') +
-                        (topGov ? (topInst ? ' · ' : '') + 'المحافظات: ' + topGov : '')
-                    )
+          var baseActions = el('div', 'admin-toolbar');
+          var targetPreviewConfig =
+            baseline && baseline.configData ? baseline.configData : cloneCurrentData();
+
+          // زر تجربة دائم: يعرض هيئة النسخة المعتمدة (أو الحالية إن لم تُعتمد بعد)
+          var previewBaseBtn = el('button', 'btn btn-gold', 'عرض وتجربة النسخة المعتمدة');
+          previewBaseBtn.type = 'button';
+          previewBaseBtn.addEventListener('click', function () {
+            enterDraftPreviewMode(targetPreviewConfig, {
+              hasPendingEdits: Boolean(baseline && baseline.configData),
+              sectionName: 'النسخة المعتمدة الأصلية',
+              statusBox: statusBox,
+              onPublish: function () {
+                return window.GRANTS_CONFIG_STORE.saveOverrides(targetPreviewConfig, {
+                  actionType: 'config_restore_snapshot',
+                  section: 'النسخة المعتمدة',
+                  summary: 'استعادة النسخة المعتمدة الأصلية للموقع',
+                  isRootActor: true,
+                }).then(function () {
+                  if (typeof window.REBUILD_CALCULATOR_UI === 'function') {
+                    window.REBUILD_CALCULATOR_UI();
+                  }
+                  showInlineStatus(
+                    statusBox,
+                    'تم استعادة النسخة المعتمدة وتطبيقها على الموقع بنجاح.',
+                    false
                   );
-                }
+                  loadCertifiedAndBackups();
+                });
+              },
+            });
+          });
+          baseActions.appendChild(previewBaseBtn);
 
-                var confirmRestoreAna = false;
-                var restoreAnaBtn = el('button', 'btn btn-secondary', 'استعادة هذه النسخة');
-                restoreAnaBtn.type = 'button';
-                restoreAnaBtn.addEventListener('click', function () {
-                  if (!Array.isArray(asnap.eventsBackup) || !asnap.eventsBackup.length) {
+          if (baseline && baseline.configData) {
+            var restoreBaseBtn = el(
+              'button',
+              'btn btn-secondary',
+              'استعادة النسخة المعتمدة للموقع فوراً'
+            );
+            restoreBaseBtn.type = 'button';
+            restoreBaseBtn.addEventListener('click', function () {
+              askActionConfirmation(
+                'هل أنت متأكد من إرجاع الموقع فوراً إلى النسخة المعتمدة الأصلية؟',
+                'سيتم استبدال التعديلات الحالية بالهيئة المعتمدة مع حفظ نسخة احتياطية مما قبل الاستعادة.',
+                true
+              ).then(function (ok) {
+                if (!ok) return;
+                restoreBaseBtn.disabled = true;
+                window.GRANTS_CONFIG_STORE.saveOverrides(baseline.configData, {
+                  actionType: 'config_restore_snapshot',
+                  section: 'النسخة المعتمدة',
+                  summary: 'استعادة الهيئة المعتمدة الأصلية للموقع',
+                  isRootActor: true,
+                })
+                  .then(function () {
+                    if (typeof window.REBUILD_CALCULATOR_UI === 'function') {
+                      window.REBUILD_CALCULATOR_UI();
+                    }
                     showInlineStatus(
                       statusBox,
-                      'هذه النسخة تحتوي على ملخص رقمي فقط (0 أحداث خام مسجلة في وقتها).',
+                      'تمت استعادة النسخة المعتمدة الأصلية للموقع فوراً.',
+                      false
+                    );
+                    loadCertifiedAndBackups();
+                  })
+                  .catch(function (err) {
+                    restoreBaseBtn.disabled = false;
+                    showInlineStatus(
+                      statusBox,
+                      'تعذرت الاستعادة: ' + formatFriendlySaveError(err),
                       true
                     );
-                    return;
-                  }
-                  if (!confirmRestoreAna) {
-                    confirmRestoreAna = true;
-                    restoreAnaBtn.textContent = 'اضغط للتأكيد واسترجاع الأحداث';
-                    restoreAnaBtn.className = 'btn btn-gold';
-                    return;
-                  }
-                  restoreAnaBtn.disabled = true;
-                  window.GRANTS_FIREBASE.restoreAnalyticsSnapshot(asnap)
-                    .then(function (count) {
-                      showInlineStatus(
-                        statusBox,
-                        'تمت استعادة (' + count + ') حدث تحليل بفترتها وتفاصيلها إلى التحليلات العامة بنجاح.',
-                        false
-                      );
-                      loadAuditAndSnapshots();
-                    })
-                    .catch(function (err) {
-                      restoreAnaBtn.disabled = false;
-                      confirmRestoreAna = false;
-                      restoreAnaBtn.className = 'btn btn-secondary';
-                      restoreAnaBtn.textContent = 'استعادة هذه النسخة';
-                      showInlineStatus(
-                        statusBox,
-                        'تعذرت الاستعادة: ' + formatFriendlySaveError(err),
-                        true
-                      );
-                    });
-                });
-
-                row.appendChild(info);
-                row.appendChild(restoreAnaBtn);
-                analyticsBackupsBody.appendChild(row);
+                  });
               });
-            }
-          }
-
-          clearNode(accessBody);
-          var legacyGeoLogs = accessLogs.filter(function (e) {
-            return (
-              'latitude' in e ||
-              'longitude' in e ||
-              'accuracyMeters' in e ||
-              'locationStatus' in e ||
-              e.stage === 'gate_verified' ||
-              !e.actorUsername
-            );
-          });
-          clearGeoLogsBtn.classList.toggle('is-hidden', legacyGeoLogs.length === 0);
-          if (legacyGeoLogs.length > 0) {
-            clearGeoLogsBtn.textContent = 'حذف سجلات الموقع القديمة (' + legacyGeoLogs.length + ')';
-          }
-
-          var staffAccessLogs = accessLogs.filter(function (e) {
-            return Boolean(e.actorUsername);
-          });
-          if (!staffAccessLogs.length) {
-            accessBody.appendChild(
-              el('p', 'field-hint', 'لا توجد عمليات دخول مسجلة للأدمن حالياً.')
-            );
-          } else {
-            staffAccessLogs.forEach(function (entry) {
-              var item = el('div', 'audit-log-item');
-              var top = el('div', 'audit-log-top');
-              var actorLabel =
-                entry.actorUsername +
-                (entry.actorRole === 'super_admin' ? ' (سوبر أدمن)' : ' (أدمن)');
-              top.appendChild(el('span', 'audit-log-actor', actorLabel));
-              top.appendChild(
-                el('span', 'audit-log-meta tabular-nums', formatTimestamp(entry.createdAtIso))
-              );
-              item.appendChild(top);
-
-              var summaryLine = el(
-                'p',
-                'audit-log-summary',
-                'الجهاز: ' +
-                  (entry.deviceLabel || '') +
-                  ' · المتصفح: ' +
-                  (entry.browserName || '') +
-                  ' · الشاشة: ' +
-                  (entry.screenResolution || '') +
-                  ' · المنطقة الزمنية: ' +
-                  (entry.timezone || '')
-              );
-              item.appendChild(summaryLine);
-              accessBody.appendChild(item);
             });
+            baseActions.appendChild(restoreBaseBtn);
           }
 
-          clearNode(logsBody);
-          if (!logs.length) {
-            logsBody.appendChild(el('p', 'field-hint', 'لا توجد تعديلات مسجلة في السجل حتى الآن.'));
-          } else {
-            logs.forEach(function (entry) {
-              var item = el('div', 'audit-log-item');
-              var top = el('div', 'audit-log-top');
-              top.appendChild(
-                el(
-                  'span',
-                  'audit-log-actor',
-                  'المسؤول: ' +
-                    (entry.actorUsername || 'غير محدد') +
-                    ' · القسم: ' +
-                    (entry.section || '')
-                )
-              );
-              top.appendChild(
-                el('span', 'audit-log-meta tabular-nums', formatTimestamp(entry.createdAtIso))
-              );
-              item.appendChild(top);
-              item.appendChild(el('p', 'audit-log-summary', entry.summary || ''));
-              logsBody.appendChild(item);
+          var approveBaseBtn = el(
+            'button',
+            'btn btn-primary',
+            baseline && baseline.configData
+              ? 'تحديث واعتماد الهيئة الحالية كنسخة معتمدة'
+              : 'اعتماد الهيئة الحالية كنسخة معتمدة'
+          );
+          approveBaseBtn.type = 'button';
+          approveBaseBtn.addEventListener('click', function () {
+            askActionConfirmation(
+              'هل أنت متأكد من اعتماد هيئة الموقع الحالية كنسخة معتمدة أصلية؟',
+              'ستصبح هذه الهيئة هي النسخة المرجعية المعتمدة التي لا يغيرها السوبر أدمن ويمكنك العودة إليها دائماً.',
+              false
+            ).then(function (ok) {
+              if (!ok) return;
+              approveBaseBtn.disabled = true;
+              window.GRANTS_FIREBASE.saveCertifiedBaseline(
+                cloneCurrentData(),
+                baseNoteIn.value.trim()
+              )
+                .then(function () {
+                  approveBaseBtn.disabled = false;
+                  baseNoteIn.value = '';
+                  showInlineStatus(
+                    statusBox,
+                    'تم اعتماد هيئة الموقع الحالية كنسخة معتمدة أصلية بنجاح.',
+                    false
+                  );
+                  loadCertifiedAndBackups();
+                })
+                .catch(function (err) {
+                  approveBaseBtn.disabled = false;
+                  showInlineStatus(
+                    statusBox,
+                    'تعذر حفظ النسخة المعتمدة: ' + formatFriendlySaveError(err),
+                    true
+                  );
+                });
             });
-          }
+          });
+          baseActions.appendChild(approveBaseBtn);
+          baseBox.appendChild(baseActions);
+          certifiedBody.appendChild(baseBox);
 
+          // 2) عرض النسخ الاحتياطية الكاملة مع تجربة + استعادة
           clearNode(snapshotsBody);
           if (!snapshots.length) {
             snapshotsBody.appendChild(
-              el('p', 'field-hint', 'تُحفظ نسخ ما قبل التعديل هنا تلقائياً عند أي حفظ أو تعديل من السوبر أدمن.')
+              el(
+                'p',
+                'field-hint',
+                'لا توجد نسخ احتياطية محفوظة حتى الآن.'
+              )
             );
           } else {
             snapshots.forEach(function (snap) {
@@ -4215,7 +4539,7 @@
                 el(
                   'strong',
                   'audit-log-actor',
-                  'نسخة ما قبل التعديل (' + (snap.section || '') + ') — ' + formatTimestamp(snap.createdAtIso)
+                  'نسخة محفوظة (' + (snap.section || '') + ') — ' + formatTimestamp(snap.createdAtIso)
                 )
               );
               info.appendChild(
@@ -4224,8 +4548,7 @@
                   'audit-log-meta',
                   'بواسطة: ' +
                     (snap.actorUsername === 'system_backup' ? 'نسخة نظام' : snap.actorUsername || '') +
-                    ' · ' +
-                    (snap.summary || '')
+                    (snap.summary ? ' · ' + snap.summary : '')
                 )
               );
               info.appendChild(
@@ -4236,64 +4559,202 @@
                 )
               );
 
-              var confirmPending = false;
-              var restoreBtn = el('button', 'btn btn-secondary', 'استعادة هذه النسخة');
+              var rowControls = el('div', 'layout-order-controls');
+              var prevSnapBtn = el('button', 'btn btn-gold btn-compact', 'عرض وتجربة');
+              prevSnapBtn.type = 'button';
+              prevSnapBtn.addEventListener('click', function () {
+                enterDraftPreviewMode(snap.configData, {
+                  hasPendingEdits: true,
+                  sectionName: 'معاينة نسخة (' + formatTimestamp(snap.createdAtIso) + ')',
+                  statusBox: statusBox,
+                  onPublish: function () {
+                    return window.GRANTS_CONFIG_STORE.saveOverrides(snap.configData, {
+                      actionType: 'config_restore_snapshot',
+                      section: 'النسخ المحفوظة',
+                      summary: 'استعادة نسخة محفوظة بتاريخ ' + formatTimestamp(snap.createdAtIso),
+                      isRootActor: true,
+                    }).then(function () {
+                      if (typeof window.REBUILD_CALCULATOR_UI === 'function') {
+                        window.REBUILD_CALCULATOR_UI();
+                      }
+                      showInlineStatus(
+                        statusBox,
+                        'تم استرجاع النسخة المحفوظة وتطبيقها على الحاسبة بنجاح.',
+                        false
+                      );
+                      loadCertifiedAndBackups();
+                    });
+                  },
+                });
+              });
+
+              var restoreBtn = el('button', 'btn btn-secondary btn-compact', 'استعادة هذه النسخة');
               restoreBtn.type = 'button';
               restoreBtn.addEventListener('click', function () {
-                if (!confirmPending) {
-                  confirmPending = true;
-                  restoreBtn.textContent = 'اضغط مرة أخرى للتأكيد واسترجاع النسخة';
-                  restoreBtn.className = 'btn btn-gold';
+                askActionConfirmation(
+                  'هل أنت متأكد من استعادة هذه النسخة المحفوظة وتطبيقها على الموقع؟',
+                  'تاريخ النسخة: ' + formatTimestamp(snap.createdAtIso) + ' (' + (snap.section || '') + ')',
+                  true
+                ).then(function (ok) {
+                  if (!ok) return;
+                  restoreBtn.disabled = true;
+                  window.GRANTS_CONFIG_STORE.saveOverrides(snap.configData, {
+                    actionType: 'config_restore_snapshot',
+                    section: 'النسخ المحفوظة',
+                    summary:
+                      'استعادة نسخة محفوظة بتاريخ ' +
+                      formatTimestamp(snap.createdAtIso) +
+                      ' (' +
+                      (snap.section || '') +
+                      ')',
+                    isRootActor: true,
+                  })
+                    .then(function () {
+                      if (typeof window.REBUILD_CALCULATOR_UI === 'function') {
+                        window.REBUILD_CALCULATOR_UI();
+                      }
+                      showInlineStatus(
+                        statusBox,
+                        'تم استرجاع النسخة المحفوظة وتطبيقها على الحاسبة بنجاح.',
+                        false
+                      );
+                      loadCertifiedAndBackups();
+                    })
+                    .catch(function (err) {
+                      restoreBtn.disabled = false;
+                      showInlineStatus(statusBox, 'تعذر الاسترجاع: ' + (err.message || ''), true);
+                    });
+                });
+              });
+
+              rowControls.appendChild(prevSnapBtn);
+              rowControls.appendChild(restoreBtn);
+              row.appendChild(info);
+              row.appendChild(rowControls);
+              snapshotsBody.appendChild(row);
+            });
+          }
+
+          // 3) عرض نسخ التحليلات المحفوظة عند التصفير
+          clearNode(analyticsBackupsBody);
+          if (!analyticsSnapshots.length) {
+            analyticsBackupsBody.appendChild(
+              el('p', 'field-hint', 'لا توجد نسخ احتياطية للتحليلات محفوظة حتى الآن.')
+            );
+          } else {
+            analyticsSnapshots.forEach(function (asnap) {
+              var row = el('div', 'snapshot-row');
+              var info = el('div', 'snapshot-info');
+              var sm = asnap.summary || {};
+              var topGov = sortedEntries(sm.byGovernorate || {}, 2)
+                .map(function (g) {
+                  return g.label + ' (' + g.count + ')';
+                })
+                .join('، ');
+              var topInst = sortedEntries(sm.byInstitution || {}, 2)
+                .map(function (i) {
+                  return i.label + ' (' + i.count + ')';
+                })
+                .join('، ');
+
+              info.appendChild(
+                el(
+                  'strong',
+                  'audit-log-actor',
+                  (asnap.reason || 'نسخة تحليلات') + ' — ' + formatTimestamp(asnap.createdAtIso)
+                )
+              );
+              info.appendChild(
+                el(
+                  'span',
+                  'audit-log-meta tabular-nums',
+                  'الفترة: ' +
+                    formatTimestamp(asnap.periodStartIso) +
+                    ' ← ' +
+                    formatTimestamp(asnap.periodEndIso) +
+                    ' · بواسطة: ' +
+                    (asnap.actorUsername === 'system_backup' ? 'المالك' : asnap.actorUsername || '')
+                )
+              );
+              info.appendChild(
+                el(
+                  'span',
+                  'audit-log-meta tabular-nums',
+                  'الزيارات: ' +
+                    (sm.totalVisits || 0) +
+                    ' · العمليات الناجحة: ' +
+                    (sm.successfulCalculations || 0) +
+                    ' · الأحداث القابلة للاستعادة: ' +
+                    (asnap.eventCount || 0)
+                )
+              );
+              if (topGov || topInst) {
+                info.appendChild(
+                  el(
+                    'span',
+                    'audit-log-meta',
+                    (topInst ? 'أبرز المؤسسات: ' + topInst : '') +
+                      (topGov ? (topInst ? ' · ' : '') + 'المحافظات: ' + topGov : '')
+                  )
+                );
+              }
+
+              var restoreAnaBtn = el('button', 'btn btn-secondary', 'استعادة هذه النسخة');
+              restoreAnaBtn.type = 'button';
+              restoreAnaBtn.addEventListener('click', function () {
+                if (!Array.isArray(asnap.eventsBackup) || !asnap.eventsBackup.length) {
+                  showInlineStatus(
+                    statusBox,
+                    'هذه النسخة تحتوي على ملخص رقمي فقط (0 أحداث خام مسجلة في وقتها).',
+                    true
+                  );
                   return;
                 }
-                restoreBtn.disabled = true;
-                window.GRANTS_CONFIG_STORE.saveOverrides(snap.configData, {
-                  actionType: 'config_restore_snapshot',
-                  section: 'النسخ المحفوظة',
-                  summary:
-                    'استعادة نسخة محفوظة بتاريخ ' +
-                    formatTimestamp(snap.createdAtIso) +
-                    ' (' +
-                    (snap.section || '') +
-                    ')',
-                  isRootActor: currentRole === 'root_admin',
-                })
-                  .then(function () {
-                    if (typeof window.REBUILD_CALCULATOR_UI === 'function') {
-                      window.REBUILD_CALCULATOR_UI();
-                    }
-                    showInlineStatus(
-                      statusBox,
-                      'تم استرجاع النسخة المحفوظة وتطبيقها على الحاسبة بنجاح.',
-                      false
-                    );
-                    loadAuditAndSnapshots();
-                  })
-                  .catch(function (err) {
-                    restoreBtn.disabled = false;
-                    confirmPending = false;
-                    restoreBtn.className = 'btn btn-secondary';
-                    restoreBtn.textContent = 'استعادة هذه النسخة';
-                    showInlineStatus(statusBox, 'تعذر الاسترجاع: ' + (err.message || ''), true);
-                  });
+                askActionConfirmation(
+                  'هل أنت متأكد من استرجاع بيانات التحليلات من هذه النسخة؟',
+                  'سيتم استرجاع (' + asnap.eventsBackup.length + ') حدث تحليل بفترتها إلى التحليلات العامة.',
+                  false
+                ).then(function (ok) {
+                  if (!ok) return;
+                  restoreAnaBtn.disabled = true;
+                  window.GRANTS_FIREBASE.restoreAnalyticsSnapshot(asnap)
+                    .then(function (count) {
+                      showInlineStatus(
+                        statusBox,
+                        'تمت استعادة (' + count + ') حدث تحليل بفترتها وتفاصيلها إلى التحليلات العامة بنجاح.',
+                        false
+                      );
+                      loadCertifiedAndBackups();
+                    })
+                    .catch(function (err) {
+                      restoreAnaBtn.disabled = false;
+                      showInlineStatus(
+                        statusBox,
+                        'تعذرت الاستعادة: ' + formatFriendlySaveError(err),
+                        true
+                      );
+                    });
+                });
               });
 
               row.appendChild(info);
-              row.appendChild(restoreBtn);
-              snapshotsBody.appendChild(row);
+              row.appendChild(restoreAnaBtn);
+              analyticsBackupsBody.appendChild(row);
             });
           }
         })
         .catch(function (err) {
-          clearNode(logsBody);
-          clearNode(accessBody);
+          clearNode(certifiedBody);
           clearNode(snapshotsBody);
-          logsBody.appendChild(el('p', 'field-error', 'تعذر تحميل السجل: ' + (err.message || '')));
+          clearNode(analyticsBackupsBody);
+          certifiedBody.appendChild(
+            el('p', 'field-error', 'تعذر تحميل البيانات: ' + formatFriendlySaveError(err))
+          );
         });
     }
 
-    refreshBtn.addEventListener('click', loadAuditAndSnapshots);
-    loadAuditAndSnapshots();
+    refreshBtn.addEventListener('click', loadCertifiedAndBackups);
+    loadCertifiedAndBackups();
     return wrap;
   }
 
@@ -4678,7 +5139,6 @@
     var logoutBtn = el('button', 'btn btn-secondary', 'تسجيل الخروج');
     logoutBtn.type = 'button';
     logoutBtn.addEventListener('click', function () {
-      clearStaffTelemetrySession();
       window.GRANTS_FIREBASE.logOut();
     });
 
@@ -4762,9 +5222,9 @@
           (currentUsername || (currentUser.email ? currentUser.email.split('@')[0] : '')) +
           ' · ' +
           (isRoot
-            ? 'تحكم مطلق بالموقع والترتيب والنسخ الاحتياطية وتجميد وإدارة كل الحسابات.'
+            ? 'تحكم مطلق بالموقع والترتيب والنسخة المعتمدة والنسخ الاحتياطية وإدارة كل الحسابات.'
             : isSuper
-            ? 'صلاحيات كاملة لتعديل القواعد والمؤسسات وروابط الصفحات وإدارة الحسابات.'
+            ? 'صلاحيات تعديل الحاسبة والروابط مع استعادة وتجربة تعديلات آخر 24 ساعة.'
             : 'عرض الإحصائيات العامة للزيارات والعمليات الحسابية فقط.')
       )
     );
@@ -4786,9 +5246,6 @@
     var logoutBtn = el('button', 'btn btn-secondary', 'تسجيل الخروج');
     logoutBtn.type = 'button';
     logoutBtn.addEventListener('click', function () {
-      try {
-        sessionStorage.removeItem(AUTH_LOGGED_KEY);
-      } catch (e) {}
       window.GRANTS_FIREBASE.logOut();
     });
 
@@ -4807,10 +5264,10 @@
       var tabs = isRoot
         ? [
             { id: 'emergency', label: 'التحكم الطارئ والحماية' },
+            { id: 'certified', label: 'النسخة المعتمدة والنسخ الاحتياطية' },
             { id: 'messages', label: 'البريد والرسائل الواردة' },
             { id: 'layout', label: 'ترتيب وتخطيط الموقع' },
-            { id: 'social', label: 'روابط الصفحات' },
-            { id: 'audit', label: 'السجلات والأجهزة والنسخ' },
+            { id: 'social', label: 'روابط الصفحات والبوابة الرقمية' },
             { id: 'staff', label: 'التحكم بكل الأدمن' },
             { id: 'analytics', label: 'التحليلات العامة' },
             { id: 'texts', label: 'النصوص والتنويهات' },
@@ -4820,16 +5277,24 @@
           ]
         : [
             { id: 'analytics', label: 'التحليلات العامة' },
-            { id: 'social', label: 'روابط الصفحات' },
+            { id: 'social', label: 'روابط الصفحات والبوابة الرقمية' },
             { id: 'texts', label: 'النصوص والتنويهات' },
             { id: 'scoring', label: 'المعادلات والنقاط' },
             { id: 'institutions', label: 'المؤسسات والفروع' },
             { id: 'conditions', label: 'الشروط والألوية' },
-            { id: 'audit', label: 'السجلات والأجهزة والنسخ' },
-            { id: 'staff', label: 'الحسابات والنسخ الاحتياطي' },
+            { id: 'recovery_24h', label: 'استعادة وتجربة (آخر 24 ساعة)' },
+            { id: 'account', label: 'تغيير كلمة المرور' },
           ];
 
-      if (!isRoot && (activeTab === 'emergency' || activeTab === 'layout' || activeTab === 'messages')) {
+      if (
+        !isRoot &&
+        (activeTab === 'emergency' ||
+          activeTab === 'layout' ||
+          activeTab === 'messages' ||
+          activeTab === 'certified' ||
+          activeTab === 'staff' ||
+          activeTab === 'audit')
+      ) {
         activeTab = 'analytics';
       }
 
@@ -4850,6 +5315,8 @@
 
       if (activeTab === 'emergency' && isRoot) {
         main.appendChild(buildEmergencyControlTab());
+      } else if ((activeTab === 'certified' || activeTab === 'audit') && isRoot) {
+        main.appendChild(buildCertifiedAndBackupsTab());
       } else if (activeTab === 'messages' && isRoot) {
         main.appendChild(buildRootContactTab());
       } else if (activeTab === 'layout' && isRoot) {
@@ -4866,9 +5333,11 @@
         main.appendChild(buildInstitutionsEditorTab());
       } else if (activeTab === 'conditions') {
         main.appendChild(buildConditionsAndRegionsTab());
-      } else if (activeTab === 'audit') {
-        main.appendChild(buildAuditAndSnapshotsTab());
-      } else if (activeTab === 'staff') {
+      } else if (activeTab === 'recovery_24h' && !isRoot) {
+        main.appendChild(buildSuperRecoveryTab());
+      } else if (activeTab === 'account' && !isRoot) {
+        main.appendChild(buildAccountPasswordTab());
+      } else if (activeTab === 'staff' && isRoot) {
         main.appendChild(buildStaffAndBackupTab());
       }
     } else {
@@ -4946,7 +5415,6 @@
         if (profile && !profile.role && (profile.wiped || profile.sessionRevoked || profile.frozen)) {
           staffNoticeReason = profile.reason || 'session_revoked';
           detachSessionWatch();
-          clearStaffTelemetrySession();
           window.GRANTS_FIREBASE.logOut().catch(function () {});
         } else if (currentRole === 'root_admin') {
           detachSessionWatch();
@@ -4959,7 +5427,6 @@
           isBootstrapped = true;
           bootstrapChecked = true;
           attachSessionWatch(user.uid);
-          maybeLogAuthenticatedEntry(user, profile);
         } else {
           detachSessionWatch();
         }

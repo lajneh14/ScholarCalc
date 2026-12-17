@@ -36,6 +36,11 @@ window.GRANTS_CALCULATOR_DATA = {
     contactSubtitle:
       'هل لديك استفسار أو ملاحظة؟ أرسل لنا رسالتك مباشرة مع تحديد وسيلة التواصل للرد عليك.',
     contactSourceTag: 'حاسبة نقاط القروض والمنح',
+    showEngPortalLink: true,
+    engPortalTitle: 'البوابة الرقمية للجنة كلية الهندسة',
+    engPortalSubtitle: 'الوصول السريع إلى كافة خدمات وروابط لجنة كلية الهندسة الرقمية',
+    engPortalUrl: 'https://ourlink-lajneh2.vercel.app/',
+    engPortalStyle: 'maroon_gold',
   },
 
   // قيمة الموقع الجغرافي للشهادة غير الأردنية (لم تُعتمد قاعدة نقاط موقع بعد)
@@ -937,7 +942,7 @@ window.GRANTS_CALCULATOR_DATA = {
 
   // ترتيب وتخصيص عرض الموقع (يُدار من لوحة الأدمن المخفي)
   layout: {
-    sectionOrder: ['disclaimer', 'calculator', 'eligibility', 'contact_us', 'social_links'],
+    sectionOrder: ['disclaimer', 'calculator', 'eligibility', 'eng_portal', 'contact_us', 'social_links'],
     hiddenSections: [],
     calculatorSideOrder: 'form_first',
     questionOrder: [

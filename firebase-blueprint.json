@@ -465,6 +465,19 @@
         "status",
         "createdAt"
       ]
+    },
+    "CertifiedBaseline": {
+      "title": "CertifiedBaseline",
+      "description": "Permanent approved baseline layout and configuration controlled exclusively by root_admin.",
+      "type": "object",
+      "properties": {
+        "baselineId": { "type": "string", "enum": ["main"] },
+        "approvedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "note": { "type": "string", "maxLength": 300 },
+        "configData": { "type": "object", "description": "Approved calculator and layout snapshot" },
+        "approvedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["baselineId", "approvedByUid", "note", "configData", "approvedAt"]
     }
   },
   "firestore": {
@@ -478,7 +491,7 @@
     },
     "/root_audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/RootAuditLog" },
-      "description": "Private audit log visible solely to root_admin."
+      "description": "Legacy private audit log collection (disabled and locked down)."
     },
     "/analytics_snapshots/{snapshotId}": {
       "schema": { "$ref": "#/entities/AnalyticsSnapshot" },
@@ -494,23 +507,27 @@
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
-      "description": "Staff role documents keyed by Firebase Auth UID."
+      "description": "Staff role documents keyed by Firebase Auth UID, managed solely by root_admin."
     },
     "/admin_audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AdminAuditLog" },
-      "description": "Immutable log of Super Admin edits, restorations, and account management actions."
+      "description": "Legacy audit log collection (disabled and locked down)."
     },
     "/admin_access_logs/{logId}": {
       "schema": { "$ref": "#/entities/AdminAccessLog" },
-      "description": "Authenticated admin sign-in and device telemetry log."
+      "description": "Legacy admin login/device telemetry collection (disabled and locked down)."
     },
     "/staff_login_aliases/{username}": {
       "schema": { "$ref": "#/entities/StaffLoginAlias" },
-      "description": "Username-to-internal-email lookup docs allowing Root Admin to rename staff accounts or reset passwords."
+      "description": "Username-to-internal-email lookup docs managed solely by root_admin."
     },
     "/config_snapshots/{snapshotId}": {
       "schema": { "$ref": "#/entities/ConfigSnapshot" },
       "description": "Immutable backup snapshots of calculator configuration saved prior to each modification."
+    },
+    "/certified_baselines/{docId}": {
+      "schema": { "$ref": "#/entities/CertifiedBaseline" },
+      "description": "Certified original website baseline managed solely by root_admin for instant preview and restore."
     },
     "/contact_messages/{msgId}": {
       "schema": { "$ref": "#/entities/ContactMessage" },

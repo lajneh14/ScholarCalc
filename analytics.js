@@ -28,6 +28,11 @@
       if (Array.isArray(parsed.socialLinks)) base.socialLinks = parsed.socialLinks;
       if (parsed.layout && typeof parsed.layout === 'object') {
         base.layout = Object.assign({}, base.layout || {}, parsed.layout);
+        if (Array.isArray(base.layout.hiddenSections)) {
+          base.layout.hiddenSections = base.layout.hiddenSections.filter(function (sec) {
+            return sec !== 'calculator' && sec !== 'disclaimer';
+          });
+        }
       }
     }
     if (base.meta) {
@@ -48,6 +53,25 @@
         base.meta.calculatorLinkSubtitle =
           'الانتقال المباشر إلى حاسبة المعدل الأكاديمي لطلبة الجامعات الحكومية';
       }
+      if (typeof base.meta.showEngPortalLink !== 'boolean') {
+        base.meta.showEngPortalLink = true;
+      }
+      if (!base.meta.engPortalTitle) {
+        base.meta.engPortalTitle = 'البوابة الرقمية للجنة كلية الهندسة';
+      }
+      if (typeof base.meta.engPortalSubtitle !== 'string') {
+        base.meta.engPortalSubtitle = 'الوصول السريع إلى كافة خدمات وروابط لجنة كلية الهندسة الرقمية';
+      }
+      if (typeof base.meta.engPortalUrl !== 'string' || base.meta.engPortalUrl === '') {
+        base.meta.engPortalUrl = 'https://ourlink-lajneh2.vercel.app/';
+      }
+      if (
+        base.meta.engPortalStyle !== 'maroon_gold' &&
+        base.meta.engPortalStyle !== 'cream_bordered' &&
+        base.meta.engPortalStyle !== 'compact_bar'
+      ) {
+        base.meta.engPortalStyle = 'maroon_gold';
+      }
     }
     if (
       base.scoring &&
@@ -64,13 +88,23 @@
     }
     if (base.layout && Array.isArray(base.layout.sectionOrder)) {
       if (base.layout.sectionOrder.join(',') === 'disclaimer,calculator,social_links,eligibility') {
-        base.layout.sectionOrder = ['disclaimer', 'calculator', 'eligibility', 'contact_us', 'social_links'];
-      } else if (base.layout.sectionOrder.indexOf('contact_us') === -1) {
-        var linksIdx = base.layout.sectionOrder.indexOf('social_links');
-        if (linksIdx !== -1) {
-          base.layout.sectionOrder.splice(linksIdx, 0, 'contact_us');
-        } else {
-          base.layout.sectionOrder.push('contact_us');
+        base.layout.sectionOrder = ['disclaimer', 'calculator', 'eligibility', 'eng_portal', 'contact_us', 'social_links'];
+      } else {
+        if (base.layout.sectionOrder.indexOf('eng_portal') === -1) {
+          var eligIdx = base.layout.sectionOrder.indexOf('eligibility');
+          if (eligIdx !== -1) {
+            base.layout.sectionOrder.splice(eligIdx + 1, 0, 'eng_portal');
+          } else {
+            base.layout.sectionOrder.push('eng_portal');
+          }
+        }
+        if (base.layout.sectionOrder.indexOf('contact_us') === -1) {
+          var linksIdx = base.layout.sectionOrder.indexOf('social_links');
+          if (linksIdx !== -1) {
+            base.layout.sectionOrder.splice(linksIdx, 0, 'contact_us');
+          } else {
+            base.layout.sectionOrder.push('contact_us');
+          }
         }
       }
     }
@@ -81,7 +115,14 @@
     try {
       var raw = localStorage.getItem(OVERRIDES_KEY);
       if (raw) {
-        applyConfigObject(JSON.parse(raw));
+        var parsed = JSON.parse(raw);
+        if (parsed && parsed.layout && Array.isArray(parsed.layout.hiddenSections)) {
+          parsed.layout.hiddenSections = parsed.layout.hiddenSections.filter(function (sec) {
+            return sec !== 'calculator' && sec !== 'disclaimer';
+          });
+          localStorage.setItem(OVERRIDES_KEY, JSON.stringify(parsed));
+        }
+        applyConfigObject(parsed);
       } else {
         applyConfigObject(null);
       }
